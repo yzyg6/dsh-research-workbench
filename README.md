@@ -67,6 +67,8 @@ npm run dev
 
 默认元数据保存在 `DSH_HOME/workbenches/research`，未设置 `DSH_HOME` 时使用 `~/.dsh/workbenches/research`。论文文件保存在各自关联的项目目录；文稿 Git 历史位于项目内的 `.research-workbench/git/`。备份时应同时保留元数据和项目目录。
 
+对话直改的操作日志按论文独立保存到 `.research-workbench/word-operations.sqlite`，SQLite 回滚日志与它同目录，不另建用户目录缓存。首次直改时才创建；不保存提示词或正文副本。打开文档「历史 → 对话改稿记录」可查看最近 20 项。相同上下文的同一请求不重复写入；若正文已保存而回执中断，仅当项目目录里的文件指纹、当前版本和 Git 操作编号都吻合时补记成功，否则保留待核对，不自动重做。已保存回执描述当时的版本，不保证之后没有人工编辑。此日志不取代 DSH 的宿主索引或原生会话存储。
+
 本仓库不包含个人论文、用户数据库、原生会话日志、本机验收截图或凭据。`_scratch/`、`workspace/`、`validation/` 和本地环境文件已被忽略。
 
 ## 第三方组件

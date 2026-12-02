@@ -17,7 +17,9 @@ export function WordRevisionScope({ mode, disabled, canUseSelection, feedback, t
   const id = React.useId();
   const chapter = mode === 'chapter';
   const state = feedback?.state;
-  const message = state === 'pending' ? '正在关联到当前对话…'
+  const direct = mode === 'direct';
+  const message = direct ? connecting ? '正在连接这份文稿的对话…' : '左侧选词不会生成润色任务。可说“把选中文字改为宋体”或明确指定要替换的原文；只讨论时不会写入。'
+    : state === 'pending' ? '正在关联到当前对话…'
     : state === 'error' ? feedback.error
     : state === 'ready' ? chapter ? '已关联当前小节' : '已关联当前选句'
     : connecting ? '正在打开论文对话…'
@@ -33,14 +35,14 @@ export function WordRevisionScope({ mode, disabled, canUseSelection, feedback, t
       </div>
     </div>
     <div className="rw-word-scope-options" role="radiogroup" aria-labelledby={id}>
-      {[['sentence', '自然段精修'], ['chapter', '章节优化']].map(([value, name]) =>
+      {[['direct', '对话直改'], ['sentence', '自然段精修'], ['chapter', '章节优化']].map(([value, name]) =>
         <label key={value}>
           <input type="radio" name={id} value={value} checked={mode === value} disabled={disabled} onChange={() => onModeChange(value)}/>
           <span>{name}</span>
         </label>
       )}
     </div>
-    {text && <details className="rw-word-scope-excerpt">
+    {!direct && text && <details className="rw-word-scope-excerpt">
       <summary title={text}>
         <Icon name="chevron" size={11}/>
         <span className="rw-word-scope-label">{chapter ? '小节' : '选句'}</span>

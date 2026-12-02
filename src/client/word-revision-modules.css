@@ -57,7 +57,7 @@
 }
 .rw-app .rw-word-scope-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
   margin-top: 4px;
   padding: 2px;

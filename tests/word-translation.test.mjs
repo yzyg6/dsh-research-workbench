@@ -43,6 +43,7 @@ test('an oversized review switches to a fresh child with bounded peer material a
       const data = JSON.parse(prompt.split('\n').at(-1));
       if (!childId) await published(randomUUID());
       if (data.task === 'section-review') {
+        assert.match(prompt,/主谓一致/);
         attempts.push({childId,lineage,data});
         if (attempts.length === 1) throw Error('upstream 400: prompt is too long: 1840925 tokens > 1048576 maximum');
       }

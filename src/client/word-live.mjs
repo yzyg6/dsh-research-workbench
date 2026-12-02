@@ -26,6 +26,10 @@ export class WordLiveEditor {
     const history=['undo','redo'].includes(plan.action);
     if(!history&&plan.scope==='selection'&&(!context.selection.text||JSON.stringify(context.selection.anchor)===JSON.stringify(context.selection.focus)))throw Error('请先在 Word 中选中需要修改的文字。');
     if(plan.action==='font')await this.loadFonts([params.eastAsia,params.name].filter(Boolean));this.active();
+    if(!history&&plan.scope==='selection'){
+      const selected=await this.bridge.execute('document.selection',{});this.active();
+      if(JSON.stringify([selected.anchor,selected.focus,selected.text])!==JSON.stringify([context.selection.anchor,context.selection.focus,context.selection.text]))throw Error('Word 选区已变化，请重新读取。');
+    }
     if(!history&&plan.scope==='all')await this.bridge.execute('select.all',{whole:true});
     let result;
     try{this.active();result=await this.bridge.execute(command,params)}catch(error){throw Error(`Word 未完成操作：${error.message}`)}

@@ -22,7 +22,9 @@ fs.mkdirSync(path.join(outputRoot, 'dist'), { recursive: true });
 esbuild.buildSync({ ...common, entryPoints: [path.join(root, 'src/shared/writing-document.mjs')], platform: 'node', format: 'esm', outfile: path.join(outputRoot, 'dist/writing-document.mjs') });
 // Inline KaTeX fonts so the native panel and browser use the same rendering.
 const katexDir = path.join(editorModules, 'katex/dist');
-const katexCss = fs.readFileSync(path.join(katexDir, 'katex.min.css'), 'utf8').replace(/url\((fonts\/[^)]+)\)/g, (_, file) => `url(data:font/${file.endsWith('.woff2') ? 'woff2' : file.endsWith('.woff') ? 'woff' : 'ttf'};base64,${fs.readFileSync(path.join(katexDir, file)).toString('base64')})`);
+const katexCss = fs.readFileSync(path.join(katexDir, 'katex.min.css'), 'utf8')
+  .replace(/,url\(fonts\/[^)]+\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g, '')
+  .replace(/url\((fonts\/[^)]+\.woff2)\)/g, (_, file) => `url(data:font/woff2;base64,${fs.readFileSync(path.join(katexDir, file)).toString('base64')})`);
 fs.writeFileSync(path.join(root, 'src/client/katex.generated.css'), katexCss);
 esbuild.buildSync({ ...common, entryPoints: [path.join(root, 'src/client/preview.jsx')], format: 'esm', outfile: path.join(outputRoot, 'public/preview.js') });
 if (fs.existsSync(path.join(root, 'src/client/standalone.jsx'))) esbuild.buildSync({ ...common, entryPoints: [path.join(root, 'src/client/standalone.jsx')], format: 'esm', outfile: path.join(outputRoot, 'public/app.js') });

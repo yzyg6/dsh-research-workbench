@@ -3,11 +3,17 @@ import assert from 'node:assert/strict';
 import {WordLiveControl} from '../src/server/word-live.mjs';
 import {WordLiveEditor,connectWordLive} from '../src/client/word-live.mjs';
 import {wordCommand} from '../src/shared/word-live.mjs';
+import {existsSync,mkdirSync,mkdtempSync,symlinkSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
 
 const owner={projectId:'paper',objectId:'doc',instanceId:'aaaaaaaa-1111-2222-3333-444444444444'};
 function server(options){
   let revision=1,turn=1,jobId='job';
   const runtime={store:{object(p,o){assert.equal(p,'paper');assert.equal(o,'doc');return{revision}}},nativeWriting:{snapshot(s){assert.equal(s,'chat');return{row:{id:jobId,project_id:'paper'},input:{format:'docx',objectId:'doc',nativeTurn:turn,instruction:'全文字号改为12磅'}}},findSession(s){const {row,input}=this.snapshot(s);return{...row,input:JSON.stringify(input)}}}};
+  const scratch=fileURLToPath(new URL('../_scratch/out/operation-journal-tests/',import.meta.url));
+  mkdirSync(scratch,{recursive:true});const root=mkdtempSync(join(scratch,'case-'));mkdirSync(join(root,'.research-workbench'));
+  runtime.store.project=()=>({root_path:root});
   const service=new WordLiveControl(runtime,options);service.poll(owner);
   const deliver=(result)=>{const {request}=service.poll(owner);assert(request);assert.equal(service.poll(owner).request,null,'a claimed request is never delivered twice');service.acknowledge({...owner,id:request.id,result:{revision,...result}});return request};
   return{service,deliver,rev:()=>revision++,turn:()=>turn++,job:()=>jobId='other-job'};
@@ -28,6 +34,37 @@ test('new turns, changed versions and foreign windows cannot apply a previously 
   read=f.service.context('chat');const request=f.service.poll(owner).request;
   assert.throws(()=>f.service.acknowledge({...owner,objectId:'other',id:request.id,result:{revision:2}}),{code:'INVALID_BINDING'});
   f.service.acknowledge({...owner,id:request.id,error:'编辑器已关闭'});await assert.rejects(read,{code:'WORD_EDIT_FAILED'});f.service.dispose();
+});
+
+test('an interrupted edit can be inspected without an editor and is never reissued after restart',async()=>{
+  for(const deliver of [false,true]){
+    const {service}=server(),read=service.context('chat');
+    service.acknowledge({...owner,id:service.poll(owner).request.id,result:{revision:1,contextId:'case-1'}});
+    const {operationId}=await read,args={contextId:'case-1',action:'bold',enabled:true,scope:'all',reason:'合成测试'};
+    const stopped=assert.rejects(service.edit('chat',args),{code:'WORD_CLOSED'});
+    if(deliver)assert.equal(service.poll(owner).request.id,operationId);
+    service.dispose();await stopped;
+    const reopened=new WordLiveControl(service.runtime);
+    assert.equal((await reopened.context('chat',undefined,{operationId})).state,deliver?'delivered':'queued');
+    await assert.rejects(reopened.edit('chat',args),{code:'WORD_CHECK_REQUIRED'});
+    assert.equal(reopened.poll(owner).request,null);
+    assert.equal(reopened.journal.get(owner.projectId,'other-doc',operationId),undefined);
+    reopened.dispose();
+  }
+});
+
+test('a redirected project journal is refused before an editor receives the write',async()=>{
+  const {service}=server(),scratch=service.runtime.store.project().root_path;
+  const project=mkdtempSync(join(scratch,'paper-')),other=mkdtempSync(join(scratch,'other-'));
+  symlinkSync(other,join(project,'.research-workbench'),'junction');
+  service.runtime.store.project=()=>({root_path:project});
+  const reading=service.context('chat'),request=service.poll(owner).request;
+  service.acknowledge({...owner,id:request.id,result:{revision:1,contextId:'linked'}});
+  await reading;
+  await assert.rejects(service.edit('chat',{contextId:'linked',action:'size',scope:'all',fontSizePt:14,reason:'合成测试'}),/当前论文项目内/);
+  assert.equal(service.poll(owner).request,null);
+  assert.equal(existsSync(join(other,'word-operations.sqlite')),false);
+  service.dispose();
 });
 test('queued work is cancelled when its conversation target changes, closes or times out; running outcomes are marked unknown',async()=>{
   const f=server({timeoutMs:20});let read=f.service.context('chat');f.job();assert.equal(f.service.poll(owner).request,null);await assert.rejects(read,{code:'CONTEXT_CHANGED'});

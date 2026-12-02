@@ -52,7 +52,7 @@ export async function revisionAction(runtime,action,data){
   const store=runtime.store,{projectId,objectId}=data;
   switch(action){
     case 'documentHistory':
-      return store.write(async()=>{await store.documentHistory.ensure(projectId,objectId);return store.documentHistory.list(projectId,objectId,data.offset)});
+      return store.write(async()=>{await store.documentHistory.ensure(projectId,objectId);return {...await store.documentHistory.list(projectId,objectId,data.offset),operations:await runtime.wordLive.journal.recent(projectId,objectId)}});
     case 'documentHistoryDetail':
       await store.tail;return store.documentHistory.detail(projectId,objectId,data.commit);
     case 'restoreDocumentHistory': {

@@ -1,6 +1,17 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {selectionWithText} from '../src/shared/word-sentence-update.mjs';
-import {mirrorWordRevision,restoreWordPosition} from '../src/client/word-revision.mjs';
+import {locateRelatedPassage,mirrorWordRevision,restoreWordPosition} from '../src/client/word-revision.mjs';
+test('related links select only a unique matching body passage in the still-current editor',async()=>{
+  const start={story:'body',path:[5],off:0},end={...start,off:18};
+  let matches=[{start,end}],selected=null,checks=0;
+  const engine={execute:async(name,args)=>{if(name==='edit.find')return{matches};selected=args}};
+  await locateRelatedPassage(engine,'合成关联段落',async()=>{checks++});
+  assert.deepEqual(selected,{anchor:start,focus:end});assert.equal(checks,2);
+  selected=null;matches.push({start,end});
+  await assert.rejects(locateRelatedPassage(engine,'合成关联段落',async()=>{}),/多处/);
+  matches=[];await assert.rejects(locateRelatedPassage(engine,'旧段落',async()=>{}),/已变化/);
+  assert.equal(selected,null);
+});
 test('replacement anchors normalize reversed selections and count Chinese and emoji as UTF-8 bytes',()=>{
   const selection={anchor:{story:'body',path:[40],off:35},focus:{story:'body',path:[40],off:10}};
   const range=selectionWithText(selection,'甲😀乙');assert.equal(range.anchor.off,10);assert.equal(range.focus.off,20);assert.deepEqual(range.anchor.path,[40]);

@@ -1,0 +1,112 @@
+diff --git a/apps/wordcraft/src/main.rs b/apps/wordcraft/src/main.rs
+index 8c1393a..3c9b241 100644
+--- a/apps/wordcraft/src/main.rs
++++ b/apps/wordcraft/src/main.rs
+@@ -20,6 +20,8 @@ mod default_apps;
+ mod file_dialogs;
+ #[cfg(any(target_os = "windows", target_os = "macos", test))]
+ mod graphics;
++#[cfg(target_os = "windows")]
++mod research_pane;
+ mod logging;
+ #[cfg(any(target_os = "macos", target_os = "windows"))]
+ mod office_web;
+@@ -671,7 +673,7 @@ fn main() -> eframe::Result {
+             let mut session = Session::new(doc);
+             session.system_region = region;
+             let mut app = WordApp::new(session, services(file_dialog, cancel_file_dialog, &cc.egui_ctx));
+-            app.set_startup_update_check(true);
++            app.set_startup_update_check(false);
+             load_prefs(&mut app);
+             // After the preferences, so the reason it gives is in the interface language.
+             if updates_unsafe {
+@@ -679,6 +681,8 @@ fn main() -> eframe::Result {
+             }
+             load_user_dictionary(&mut app);
+             load_plugins(&app, &plugin_dirs);
++            #[cfg(target_os = "windows")]
++            app.disable_self_update();
+             // Language packs from the suite's font store; an Install click is the person's own.
+             wordcraft_engine::packs::use_font_store(true);
+             // A region chosen in File › Options replaces the system's for the first blank
+@@ -712,6 +716,11 @@ fn main() -> eframe::Result {
+             {
+                 app = app.with_control(rx);
+                 key_file = file;
++                #[cfg(target_os = "windows")]
++                if port == 17982 && app.session.run("plugins.run", &serde_json::json!({"plugin":"office.d394443d-acdf-4f27-a85b-df217ed5e754","command":"research.open"})).is_ok() {
++                    research_pane::CONNECTED.store(true, std::sync::atomic::Ordering::Release);
++                    wordcraft_ui_egui::office_pane::open(&mut app, "office.d394443d-acdf-4f27-a85b-df217ed5e754", "科研工作台", research_pane::PAGE, Some("Research"));
++                }
+             }
+             // Nothing to open (no files, no sample, no control channel driving the editor): start
+             // on File › Home, as Word does (#766), unless the Start screen option is off. Files
+diff --git a/apps/wordcraft/src/office_web.rs b/apps/wordcraft/src/office_web.rs
+index df0ffed..daad051 100644
+--- a/apps/wordcraft/src/office_web.rs
++++ b/apps/wordcraft/src/office_web.rs
+@@ -172,6 +172,10 @@ impl Host {
+                             q.push((k.clone(), req.into_body()));
+                         }
+                     });
++                #[cfg(target_os = "windows")]
++                if key.starts_with("office.d394443d-acdf-4f27-a85b-df217ed5e754#") && view.url == crate::research_pane::PAGE {
++                    builder = crate::research_pane::attach(builder);
++                }
+                 if let Some(lib) = &library {
+                     builder = builder.with_initialization_script(lib.script.clone());
+                 }
+diff --git a/crates/engine/src/cmd/file.rs b/crates/engine/src/cmd/file.rs
+index 7a8822f..7d421c1 100644
+--- a/crates/engine/src/cmd/file.rs
++++ b/crates/engine/src/cmd/file.rs
+@@ -88,6 +88,8 @@ pub fn specs() -> Vec<CommandSpec> {
+     vec![
+         CommandSpec::new("file.rename", "Rename Document", "File › Info", rename).params(r#"{"name": string (document name; its extension is kept, so the name may be given with or without it)}"#).pure(),
+         CommandSpec::new("file.new", "New", "File", new).key("Mod+N").params(r#"{"template"?: "blank|sample|letter|resume|report"}"#).pure(),
++        CommandSpec::new("research.reloadSaved", "Reload saved research document", "Research", reload_research).pure(),
++        CommandSpec::new("research.formatDraft", "Prepare a research formatting change", "Research", research_format_draft).pure(),
+         CommandSpec::new("file.open", "Open", "File", open)
+             .key("Mod+O / Mod+F12 / Mod+Alt+F2")
+             .params(r#"{"path": string, "data"?: base64 (the file's bytes; `path` then only names it), "password"?: string (for a password-protected Word document), "label"?: string (where the document came from, shown as its location: an add-in's `open`, at most 200 characters)}"#)
+@@ -239,6 +241,40 @@ pub(crate) fn normal_document(s: &Session) -> Document {
+     d
+ }
+ 
++/// Produce a candidate file for DSH's revision-checked save. Keep the open document intact.
++fn research_format_draft(s: &mut Session, v: &Value) -> CmdResult {
++    let op = p::req_str(v, "command")?;
++    let output = std::path::Path::new(p::req_str(v, "output")?);
++    if s.dirty || s.password.is_some() || output.exists() || output.extension().and_then(|e| e.to_str()) != Some("docx")
++        || !matches!(op, "format.font" | "format.size" | "format.bold" | "format.italic" | "para.align" | "para.lineSpacing" |
++            "para.spacing" | "para.indents" | "para.removeExtraSpaces" | "para.removeBlank" | "para.trimLeadingSpaces") {
++        return Err(CmdError::Failed("文稿或格式操作已变化，请重新读取。".into()));
++    }
++    if sel_result(s)? != v["selection"] { return Err(CmdError::Failed("当前选区已变化。".into())); }
++    let mut draft = Session::new(s.doc.clone());
++    draft.sel = s.sel.clone();
++    if v["all"] == true { draft.run("select.all", &json!({"whole": true}))?; }
++    draft.run(op, &v["params"])?;
++    crate::io::save_path_with(output, &draft.doc, None, &export_options(s, &json!({"markup":true}))).map_err(CmdError::Failed)?;
++    Ok(json!({"prepared":true}))
++}
++
++/// Reload only the already open, clean, unencrypted document after a DSH commit.
++fn reload_research(s: &mut Session, v: &Value) -> CmdResult {
++    let path = s.path.clone().ok_or_else(|| CmdError::Failed("请先保存文稿。".into()))?;
++    let name = path.to_str().ok_or_else(|| CmdError::Failed("不支持的文件路径。".into()))?;
++    if s.dirty || s.password.is_some() || p::str(v, "path") != Some(name) {
++        return Err(CmdError::Failed("文稿已编辑、已切换或受密码保护，请先核对。".into()));
++    }
++    let (doc, encrypted) = read_document(s, name, &json!({}))?;
++    if encrypted { return Err(CmdError::Failed("请在编辑器中重新打开受密码保护的文件。".into())); }
++    s.one_step("科研工作台修改", |s| {
++        s.set_document(doc);
++        s.path = Some(path);
++        Ok(json!({"id": s.document_id(), "path": s.path}))
++    })
++}
++
+ /// Open a document, using the saved proofing default only for plain text and Markdown. A file
+ /// that is already open becomes the active document instead (`"alreadyOpen": true`). The file
+ /// replaces an untouched blank document; otherwise it opens beside the open documents.

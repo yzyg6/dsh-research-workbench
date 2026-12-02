@@ -112,8 +112,19 @@ export class NativeSentenceWriting {
   }
   conversations(projectId,objectId) {
     this.store.project(projectId);
-    const rows = this.store.db.prepare("SELECT * FROM jobs WHERE project_id=? AND type='writing.sentence' AND json_extract(input,'$.native')=1 AND json_extract(input,'$.nativeSessionId') IS NOT NULL ORDER BY updated_at DESC,rowid DESC").all(projectId), seen = new Set();
-    return rows.filter(row => {const input=JSON.parse(row.input),id=input.nativeSessionId,owner=this.sessionOwner(id);if(seen.has(id)||owner?.objectId!==input.objectId||owner?.projectId!==projectId||objectId&&input.objectId!==objectId)return false;seen.add(id);return true}).map(row => {const input=JSON.parse(row.input),object=this.store.object(projectId,input.objectId);return{sessionId:input.nativeSessionId,jobId:row.id,objectId:input.objectId,documentTitle:object.title,documentRole:JSON.parse(object.metadata).wordEditable?'workspace':'original',updatedAt:row.updated_at}});
+    const rows = this.store.db.prepare(`SELECT id,updated_at,json_extract(input,'$.nativeSessionId') AS sessionId,json_extract(input,'$.objectId') AS objectId
+      FROM jobs WHERE project_id=? AND type='writing.sentence' AND json_extract(input,'$.native')=1 AND sessionId IS NOT NULL ORDER BY updated_at DESC,rowid DESC`).all(projectId);
+    const owners = new Map(), seen = new Set(), conversations = [];
+    for (const row of rows) {
+      if (seen.has(row.sessionId) || (objectId && row.objectId !== objectId)) continue;
+      if (!owners.has(row.sessionId)) owners.set(row.sessionId, this.sessionOwner(row.sessionId));
+      const owner = owners.get(row.sessionId);
+      if (owner?.projectId !== projectId || owner.objectId !== row.objectId) continue;
+      seen.add(row.sessionId);
+      const object = this.store.object(projectId, row.objectId);
+      conversations.push({sessionId:row.sessionId,jobId:row.id,objectId:row.objectId,documentTitle:object.title,documentRole:JSON.parse(object.metadata).wordEditable?'workspace':'original',updatedAt:row.updated_at});
+    }
+    return conversations;
   }
   async activate({ projectId, jobId }) {
     const row = this.runtime.writing.row(projectId, jobId), input = JSON.parse(row.input);
@@ -238,7 +249,7 @@ export async function installNativeSentenceWriting(ctx, runtime) {
   const { defineTool } = await hostTools(ctx);
   const service = runtime.nativeWriting, mounted = new Map();
   const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] };
-  const wordContext=defineTool({name:'research_word_context',description:'读取当前正在打开的 Wordcraft 文稿、选区和格式；保存已有手动编辑，返回实时 contextId。传 query 可按原文查找正文和表格中的段落，返回 path 和可替换文字 segments。',parameters:{query:{type:'string',description:'要查找的文字，如参考文献编号或题名片段。'},offset:{type:'integer',description:'从第几个匹配开始，起始为 0。'}},output,execute:async(args,exec)=>JSON.stringify(await runtime.wordLive.context(exec.agent.id,exec.signal,args))});
+  const wordContext=defineTool({name:'research_word_context',description:'读取当前正在打开的 Wordcraft 文稿、选区和格式；保存已有手动编辑，返回实时 contextId。传 query 可按原文查找正文和表格中的段落，返回 path 和可替换文字 segments。',parameters:{operationId:{type:'string',description:'填写上次改稿的完整操作编号，仅查询本项目内的持久化回执，不重新编辑。中断后先查询；未确认时不要重做。'},query:{type:'string',description:'要查找的文字，如参考文献编号或题名片段。'},offset:{type:'integer',description:'从第几个匹配开始，起始为 0。'}},output,execute:async(args,exec)=>JSON.stringify(await runtime.wordLive.context(exec.agent.id,exec.signal,args))});
   const wordEdit=defineTool({name:'research_word_edit',description:'按作者要求直接操作当前 Word 编辑器并保存，无需格式面板。正文用 replace_text 和 targets，可一次替换多处，返回已保存版本及替换数。',parameters:{contextId:{type:'string',required:true},action:{type:'string',enum:WORD_ACTIONS,required:true},scope:{type:'string',enum:['selection','all','targets'],required:true},replacements:{type:'array',items:{type:'object',additionalProperties:false,properties:{path:{type:'array',items:{type:'integer'},description:'查找结果中的段落路径'},before:{type:'string',required:true,description:'目标段内精确原文'},after:{type:'string',required:true,description:'替换后的文字'}}}},reason:{type:'string',required:true},fontFamily:{type:'string'},latinFontFamily:{type:'string'},fontSizePt:{type:'number'},enabled:{type:'boolean'},alignment:{type:'string',enum:['left','center','right','justify','distribute']},lineSpacing:{type:'number'},beforePt:{type:'number'},afterPt:{type:'number'},leftPt:{type:'number'},rightPt:{type:'number'},firstLinePt:{type:'number'}},output,execute:async(args,exec)=>JSON.stringify(await runtime.wordLive.edit(exec.agent.id,args,exec.signal))});
   const read = defineTool({ name: 'research_sentence_context', description: '读取当前选句的完整稿件上下文并检索 Zotero 与本地文献。可提供英文或中文关键词。', parameters: { keywords: { type: 'string', description: '可选的简短检索关键词，英文文献可使用英文主题词。' } }, output, async execute(args, exec) { return JSON.stringify(await service.readContext(exec.agent?.id, args.keywords, exec.signal)); } });
   const propose = defineTool({ name: 'research_sentence_propose', description: '保存当前选句的改写建议、说明和实际证据编号，仅供作者对照；不会采用，不写正文。', parameters: { selectionId: { type: 'string', description: '最新 research_sentence_context 返回的 selectionId，防止覆盖其他选句。' }, replacement: { type: 'string', description: '自然段模式的单段替换文字，保持原引文标记。' }, paragraphs: { type: 'array', items: { type: 'string' }, description: '仅章节模式使用。按修改后的顺序返回完整段落，数量与原选区一致。' }, reason: { type: 'string', description: '修改说明。' }, evidenceIds: { type: 'array', items: { type: 'string' }, description: '确实使用的 E 编号。' }, sentenceChanges: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { before: {type:'string',required:true}, after: {type:'string',required:true}, kind: {type:'string',enum:['unchanged','wording','structure','meaning'],required:true}, reason: {type:'string',required:true} } }, description: '按顺序完整覆盖原文和改文的句子分类；拆句并句可合为一项。' }, warnings: { type: 'array', items: { type: 'string' }, description: '证据边界、需作者核实的问题。' } }, output, async execute(args, exec) { return JSON.stringify(await service.propose(exec.agent?.id, args)); } });

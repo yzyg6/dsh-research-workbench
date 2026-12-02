@@ -103,7 +103,7 @@ export class WordEditing {
     }
     return{revision:await this.save(args),reopen:false};
   }
-  async save({projectId,objectId,expectedRevision,bytes},{beforeSave,afterSave,validated=false,historyAction,restoredFrom,reviewComments=false,showComments=false,commentStateReview}={}){
+  async save({projectId,objectId,expectedRevision,bytes},{beforeSave,afterSave,validated=false,historyAction,restoredFrom,reviewComments=false,showComments=false,commentStateReview,operation}={}){
     check(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=32*1024*1024,'WORD_TOO_LARGE','Word 保存上限为32 MiB。',413);
     await this.source(projectId,objectId);
     if(!validated){const temporary=await this.temporary(projectId);try{await writeFile(temporary,bytes,{flag:'wx'});await this.inspect({path:temporary})}finally{await unlink(temporary).catch(()=>{})}}
@@ -127,7 +127,7 @@ export class WordEditing {
       else this.store.db.prepare('INSERT INTO object_versions VALUES(?,?,?,?,?,?,?,?)').run(objectId,projectId,revision,paths.working,sha256,'binary',meta,stamp);
       this.store.db.prepare('UPDATE objects SET title=?,revision=?,path=?,sha256=?,metadata=?,updated_at=? WHERE id=?').run(first?basename(paths.working):object.title,revision,paths.version,sha256,meta,stamp,objectId);
       this.store.db.prepare('UPDATE projects SET updated_at=? WHERE id=?').run(stamp,projectId);afterSave?.(revision);
-      await this.store.documentHistory.append(projectId,objectId,bytes,revision,{action:historyAction,restoredFrom});return revision;
+      await this.store.documentHistory.append(projectId,objectId,bytes,revision,{action:historyAction,restoredFrom,operation:operation&&{...operation,sha256}});return revision;
     }));}catch(error){
       if(!validated&&['VERSION_CONFLICT','EXTERNAL_CHANGE'].includes(error.code)){
         const layout=await this.store.workspaceFiles.layout(projectId),relative=join(layout.directories.temp,'dsh-workbench','word-recovery',`${objectId}-${hash(bytes).slice(0,16)}.docx`),path=await this.store.projectPath(projectId,relative);await mkdir(join(path,'..'),{recursive:true});await writeFile(path,bytes);error.message+=` 恢复副本已保存：${relative}`;

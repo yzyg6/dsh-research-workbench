@@ -6,7 +6,9 @@ import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {WorkspaceRuntime} from '../src/server/runtime.mjs';
-import {compareSentences,relatedPassages,validateSentenceChanges,PROMPT_TEMPLATES} from '../src/shared/revision-review.mjs';
+import {compareSentences,relatedPassages,validateSentenceChanges,PROMPT_TEMPLATES,MANUSCRIPT_REVIEW_TEMPLATES,ENGLISH_GRAMMAR_CHECK} from '../src/shared/revision-review.mjs';
+import {NATIVE_SENTENCE_INSTRUCTIONS} from '../src/server/native-writing.mjs';
+import {SENTENCE_SYSTEM} from '../src/server/writing-model.mjs';
 import {readWordSidebarRatio,rememberWordSidebarRatio} from '../src/client/workbench-preferences.mjs';
 import {systemFonts,systemFont} from '../src/server/revision-service.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)),out=join(root,'_scratch/out/revision-tests');await mkdir(out,{recursive:true});
@@ -23,6 +25,19 @@ test('document history saves and restores in Windows workspaces with Git paths l
     await r.mutate('restoreDocumentHistory',{projectId,objectId:object.id,commit:first,expectedRevision:3});
     assert.equal((await r.store.asset(projectId,object.id)).bytes.toString('utf8'),'长路径第一版。');assert.equal((await r.store.documentHistory.list(projectId,object.id)).entries.length,4);
   }finally{await r.dispose()}
+});
+
+test('English grammar guidance reaches default editors and both selectable manuscript workflows',()=>{
+  for(const system of [NATIVE_SENTENCE_INSTRUCTIONS,SENTENCE_SYSTEM]){
+    assert(system.includes(ENGLISH_GRAMMAR_CHECK));
+    assert(system.includes('改句用英文'));
+  }
+  for(const templates of [PROMPT_TEMPLATES,MANUSCRIPT_REVIEW_TEMPLATES]){
+    assert(templates.every(({prompt})=>prompt.includes(ENGLISH_GRAMMAR_CHECK)));
+    const english=templates.find(({id})=>id==='english-grammar');
+    assert(english.prompt.includes('英美拼写'));
+    assert(english.prompt.length<=3000);
+  }
 });
 
 test('sentence alignment preserves unchanged neighbours, decimals and original text across insertions',()=>{

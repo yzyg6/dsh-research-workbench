@@ -1,5 +1,6 @@
 import React from 'react';
 import {ActionMenu} from './ActionMenu.jsx';
+import {tablePreview} from '../shared/table-preview.mjs';
 import {WorkbenchSidebar} from './WorkbenchSidebar.jsx';
 import {MottoTicker} from './MottoTicker.jsx';
 import {readSidebarCollapsed,rememberSidebarCollapsed} from './workbench-preferences.mjs';
@@ -138,13 +139,30 @@ function Content({ object, project, text, task, editMode, onEditMode, onText, on
   };
   if (!object) return <div className="rw-empty"><Icon name={TASK_ICONS[task]} size={30} /><h2>从一份资料开始</h2><p>在左侧新建笔记或导入 Markdown，保存后的内容可以跨任务使用。</p></div>;
   if (object.textLoaded === false) return <div className="rw-native-failure" role="status">正在打开所选资料…</div>;
-  if (object.contentError) return <div className="rw-native-failure" role="alert">{recoveryError||object.contentError}<p>已有文稿和历史保留。可以重新扫描工作区，或尝试恢复缺失的 Word 工作副本。</p><div className="rw-file-recovery-actions">{object.metadata?.wordEditable&&/\.docx$/i.test(object.metadata.workspaceFile||object.title)&&<button className="rw-secondary" disabled={recovering} onClick={async()=>{setRecovering(true);setRecoveryError('');try{const next=await api.mutate('restoreWordWorkingCopy',{projectId:project.id,objectId:object.id});wordControl?.onSaved(next)}catch(e){setRecoveryError(e.message)}finally{setRecovering(false)}}}>{recovering?'正在核对并恢复…':'恢复工作副本'}</button>}<button className="rw-quiet" onClick={onBrowseWorkspace}>打开工作区文件</button></div></div>;
+  if (object.contentError) {
+    const word = object.kind === 'manuscript' && /\.docx$/i.test(object.metadata?.workspaceFile || '');
+    const sync = word && object.contentErrorCode === 'EXTERNAL_CHANGE';
+    const restore = word && object.metadata.wordEditable && object.contentErrorCode === 'ENOENT';
+    const recover = async () => {
+      setRecovering(true); setRecoveryError('');
+      try {
+        const next = await api.mutate(sync ? 'syncExternalWord' : 'restoreWordWorkingCopy', {projectId:project.id,objectId:object.id,expectedRevision:object.revision});
+        wordControl?.onSaved(next);
+      } catch (error) { setRecoveryError(error.message); }
+      finally { setRecovering(false); }
+    };
+    return <div className="rw-native-failure" role="alert">{recoveryError || object.contentError}
+      <p>{sync ? '载入磁盘新版后继续编辑同一篇文稿。旧版保留在文档历史中，不会覆盖磁盘文件。' : restore ? '工作副本缺失，可从已验证的历史恢复。' : '请打开工作区文件，核对文件位置并重新扫描。'}</p>
+      <div className="rw-file-recovery-actions">{(sync || restore) && <button className="rw-secondary" disabled={recovering} onClick={recover}>{recovering ? '正在核对…' : sync ? '载入磁盘新版' : '恢复工作副本'}</button>}
+        <button className="rw-quiet" onClick={onBrowseWorkspace}>打开工作区文件</button></div>
+    </div>;
+  }
   if (object.encoding === 'binary' && /\.docx$/i.test(object.metadata?.workspaceFile || object.title)) { const manuscript=project.objects.find(item=>item.encoding==='utf8'&&item.kind==='manuscript'&&item.metadata?.workspaceFile?.toLowerCase()===(object.metadata?.workspaceFile||'').replace(/\.docx$/i,'.md').toLowerCase()); return task==='writing'?<WordEditor key={object.id} api={api} project={project} object={object} sentence={sentence} onHistory={onHistory} onSelectObject={onSelectObject} onBrowseWorkspace={onBrowseWorkspace} {...wordControl} initialSegment={wordSegment||0} onPosition={onWordPosition} onOpenNative={onOpenNative} onOpenMarkdown={manuscript?()=>onSelectObject(manuscript):null}/>:<WordReader key={`${object.id}:${object.revision}`} api={api} project={project} object={object} initialSegment={wordSegment||0} onPosition={onWordPosition} onOpenNative={onOpenNative} onOpenMarkdown={manuscript?()=>onSelectObject(manuscript):null}/>; }
   if (object.encoding === 'binary' && !(object.kind === 'figure' && object.metadata?.mimeType?.startsWith('image/')) && !(object.kind === 'data' && object.metadata?.preview)) return <div className="rw-file-preview"><Icon name="file" size={30} /><h2>{object.title}</h2><p>{object.metadata?.workspaceFile || '工作区原始文件'}</p><p className="rw-context-muted">保留原格式与文件版本；在原应用中打开和编辑，完成后重新扫描工作区。</p><button className="rw-primary" onClick={onOpenNative}>{object.kind === 'file' ? '在资源管理器中定位' : '使用原应用打开'}</button>{object.metadata?.mimeType === 'application/pdf' && <iframe title={object.title} src={assetUrl(project.id, object.id)} />}</div>;
   if (object.kind === 'figure') return <div className="rw-figure"><h2>{object.title}</h2><p>{object.metadata?.caption || '保留原始图文件与来源版本。'}</p><p className="rw-context-muted">格式：{Object.keys(object.metadata?.formats || {}).join(' / ') || 'PNG'} · 源文件 {object.metadata?.scripts?.length || 0} 项</p>{Boolean(object.metadata?.missing?.length) && <p className="rw-sentence-warning">历史资料缺项：{object.metadata.missing.join('、')}</p>}<button className="rw-secondary" onClick={() => onOpenNative(true)}>在工作区中定位图稿</button><img src={assetUrl(project.id, object.id)} alt={object.metadata?.caption || object.title} /><p style={{ marginTop: 16 }}>{object.metadata?.sampleDescription || '项目保存的图表资源'}</p></div>;
   if (object.kind === 'data') {
-    const rows = text.trim().split('\n').map((line) => line.split(','));
-    return <><div className="rw-object-toolbar"><Icon name="data" /><div><h2>{object.title}</h2><p>{object.metadata?.preview ? '预览 ' : ''}{Math.max(0, rows.length - 1)} 行 · {rows[0]?.length || 0} 个字段{project.isDemo ? ' · 合成实验样例' : object.metadata?.workspaceReadOnly ? ' · 原始数据只读' : ''}</p></div><button className="rw-quiet" onClick={onHistory}><Icon name="clock" size={14} />版本</button></div><div className="rw-table-wrap"><table className="rw-table"><thead><tr>{rows[0]?.map((cell, index) => <th key={index}>{cell}</th>)}</tr></thead><tbody>{rows.slice(1, 101).map((row, index) => <tr key={index}>{row.map((cell, n) => <td key={n}>{cell}</td>)}</tr>)}</tbody></table></div></>;
+    const {rows} = tablePreview(text, object.metadata?.workspaceFile || object.title);
+    return <><div className="rw-object-toolbar"><Icon name="data" /><div><h2>{object.title}</h2><p>预览 {Math.max(0, rows.length - 1)} 行 · {rows[0]?.length || 0} 个字段{project.isDemo ? ' · 合成实验样例' : object.metadata?.workspaceReadOnly ? ' · 原始数据只读' : ''}</p></div><button className="rw-quiet" onClick={onHistory}><Icon name="clock" size={14} />版本</button></div><div className="rw-table-wrap"><table className="rw-table"><thead><tr>{rows[0]?.map((cell, index) => <th key={index}>{cell}</th>)}</tr></thead><tbody>{rows.slice(1, 101).map((row, index) => <tr key={index}>{row.map((cell, n) => <td key={n}>{cell}</td>)}</tr>)}</tbody></table></div></>;
   }
   return <div ref={scroll} style={{ height: '100%', overflow: 'auto', display: 'flex', flexDirection: 'column' }} onScroll={editMode ? undefined : rememberScroll}>
     <div className="rw-pane-toolbar"><span className="rw-document-name"><Icon name="file" size={12} />{object.title.endsWith('.md') ? object.title : `${object.title}.md`}<span>·</span>v{object.revision}</span><div style={{ display: 'flex', alignItems: 'center', gap: 5 }}><button className="rw-icon-button" aria-label="查看内容版本" onClick={onHistory}><Icon name="clock" size={13} /></button><div className="rw-mode-tabs"><button aria-pressed={!editMode} onClick={() => onEditMode(false)}>{task === 'writing' && object.kind === 'manuscript' ? '写作' : '阅读'}</button><button aria-pressed={editMode} onClick={() => onEditMode(true)}>源码</button></div></div></div>
@@ -206,7 +224,7 @@ export function App({ api, nativeRender, nativeSentenceRender, onLeave = null, p
     if(api.watchState){
       if(!state.stamp)return;
       let closed=false;const controller=new AbortController();let retry;
-      const watch=async()=>{while(!closed){try{const next=await api.watchState(current.current.stamp,controller.signal);if(closed)return;if(next.stamp!==current.current.stamp)accept(await api.bootstrap())}catch{if(closed)return;await new Promise(resolve=>{retry=setTimeout(resolve,1000)})}}};
+      const watch=async()=>{while(!closed){try{const next=await api.watchState(current.current.stamp,controller.signal);if(closed)return;if(next.stamp!==current.current.stamp){const fresh=await api.bootstrap({signal:controller.signal});if(!closed)accept(fresh)}}catch{if(closed)return;await new Promise(resolve=>{retry=setTimeout(resolve,1000)})}}};
       void watch();return()=>{closed=true;controller.abort();clearTimeout(retry)};
     }
     let pending = false, cancelled = false;
@@ -286,6 +304,13 @@ export function App({ api, nativeRender, nativeSentenceRender, onLeave = null, p
     }
   };
   const saveAll = async () => { await wordSave.current?.();await flush();await flushViews(); };
+  const leaving = React.useRef(false);
+  const leaveWorkbench = safe(async mode => {
+    if (leaving.current) return;
+    leaving.current = true;
+    try { await saveAll(); onLeave(mode); }
+    finally { leaving.current = false; }
+  });
   const openNewProject = () => { setForm({ title: '', question: '', journal: '', language: 'zh', workspacePath: '', directory: '' }); setModal('new'); };
   const editProject = safe(async () => { await saveAll(); await mutate('updateProject', { projectId: project.id, patch: form }); setModal(null); });
   const changeProject = safe(async (id) => { await saveAll(); await mutate('activateProject', { projectId: id }); setModal(null); });
@@ -353,8 +378,9 @@ export function App({ api, nativeRender, nativeSentenceRender, onLeave = null, p
           {Object.entries(layout.collapsed).filter(([key,hidden])=>hidden&&key!=='context'&&(task!=='writing'||key!=='chat')).map(([key])=><button key={key} onClick={()=>void safe(()=>persistView({layout:{...layout,collapsed:{...layout.collapsed,[key]:false},maximized:null}}))()}>展开{paneNames[key]}</button>)}
           <button onClick={()=>void safe(()=>persistView({layout:defaultLayout(task)}))()}>重置布局</button></>}
           <button onClick={()=>setMottoSettingsOpen(true)}>励志标语设置</button><button onClick={()=>setModal('about')}>工作台信息</button>
+          {onLeave&&<button onClick={()=>void leaveWorkbench('exit')}>保存并退出工作台</button>}
         </ActionMenu>
-        {onLeave&&<button className="rw-icon-button" aria-label="返回 DSH" title="返回 DSH" onClick={()=>void safe(async()=>{await saveAll();onLeave()})()}><Icon name="arrow" size={16}/></button>}
+        {onLeave&&<button className="rw-icon-button" aria-label="最小化科研工作台" title="保存并收起到 DSH，可从科研工作台入口恢复" onClick={()=>void leaveWorkbench('minimize')}><Icon name="minimize" size={16}/></button>}
       </div>
     </header>
     {state.nativeAcceptance && <div className="rw-banner" role="status">{state.nativeAcceptance.mode === 'restore' ? '本机验收模式 · 测试草稿已保存，恢复检查由工作台继续完成；请勿发送。' : '本机验收模式 · 请把蓝色拖动柄拖到另一面板内，再拖动蓝色竖线；无需输入或发送消息。'}</div>}{preview && <div className="rw-banner rw-preview-banner"><span>界面预览 · 合成实验样例</span><span>仅本机</span></div>}{project?.workspace?.checkpointError && <div className="rw-banner" role="alert">{project.workspace.checkpointError}</div>}{error && <div className="rw-banner" data-error="true" role="alert"><span>{error}</span>{connectionFailed && <button className="rw-secondary" disabled={loading} onClick={() => setConnectionAttempt(n => n + 1)}>重新连接</button>}<button aria-label="关闭错误提示" className="rw-icon-button" onClick={() => setError('')}><Icon name="close" size={13} /></button></div>}

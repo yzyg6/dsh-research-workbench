@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, stat, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -56,7 +56,38 @@ test('external Markdown edits are never overwritten and scanning records a new l
 test('canonical copies roll back with failed metadata transactions and existing filenames are not replaced by new objects', async () => {
   const {store,workspace}=await make(); await fixture(workspace); const id=await store.openWorkspace({path:workspace}),o=(await store.state()).projects[0].objects.find(x=>x.kind==='manuscript'),path=join(workspace,o.metadata.workspaceFile),before=await readFile(path);
   await assert.rejects(store.saveObject({projectId:id,objectId:o.id,expectedRevision:1,text:'不可提交的版本'},{afterSave(){throw Error('simulated transaction failure')}})); assert.deepEqual(await readFile(path),before); assert.equal(store.versions(id,o.id).length,1);
+  assert.equal((await readdir(join(workspace,'Paper','_versions',o.id))).length,1,'failed save must not leave a phantom version on disk');
   const newId=await store.createObject({projectId:id,kind:'manuscript',title:'稿件.md',text:'同名独立稿'}); assert.notEqual(store.object(id,newId).metadata,store.object(id,o.id).metadata); assert.deepEqual(await readFile(path),before); await store.close();
+});
+
+test('rescanning editable data preserves full text, new saves and independent historical bytes',async t=>{
+  const {store,workspace}=await make(); t.after(()=>store.close());
+  const projectId=await store.createProject({title:'合成数据',workspacePath:workspace});
+  const text='sample,value\n'+Array.from({length:130},(_,index)=>index+',42').join('\n');
+  const objectId=await store.createObject({projectId,kind:'data',title:'samples.csv',text});
+  const selected=async()=>(await store.state()).projects[0].objects.find(object=>object.id===objectId);
+  await store.refreshWorkspace({projectId});
+  assert.equal((await selected()).text,text);
+  const disk=join(workspace,(await selected()).metadata.workspaceFile);
+  await writeFile(disk,'sample,value\nexternal,12');
+  await store.refreshWorkspace({projectId});
+  const scanned=store.object(projectId,objectId);
+  await store.saveObject({projectId,objectId,expectedRevision:scanned.revision,text:'sample,value\nnew,17'});
+  assert.equal((await selected()).text,'sample,value\nnew,17');
+  assert.equal(await readFile(join(workspace,scanned.path),'utf8'),'sample,value\nexternal,12');
+});
+
+test('saving legacy managed data first preserves its current revision if it still points at the working file',async t=>{
+  const {store,workspace}=await make(); t.after(()=>store.close());
+  const projectId=await store.createProject({title:'旧版数据目录',workspacePath:workspace});
+  const objectId=await store.createObject({projectId,kind:'data',title:'legacy.csv',text:'key,value\nold,1'});
+  const row=store.object(projectId,objectId),metadata=JSON.parse(row.metadata);
+  store.db.prepare('UPDATE objects SET path=?,metadata=? WHERE id=?').run(metadata.workspaceFile,JSON.stringify({...metadata,preview:'stale preview'}),objectId);
+  store.db.prepare('UPDATE object_versions SET path=? WHERE object_id=?').run(metadata.workspaceFile,objectId);
+  await store.saveObject({projectId,objectId,expectedRevision:1,text:'key,value\nnew,2'});
+  const archived=store.db.prepare('SELECT path FROM object_versions WHERE object_id=? AND revision=1').get(objectId);
+  assert.equal(await readFile(join(workspace,archived.path),'utf8'),'key,value\nold,1');
+  assert.equal(await readFile(join(workspace,metadata.workspaceFile),'utf8'),'key,value\nnew,2');
 });
 
 test('directory links cannot redirect workspace business files outside the chosen root', async () => {

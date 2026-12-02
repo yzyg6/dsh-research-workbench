@@ -33,6 +33,21 @@ async function mount(t,{prepare,discussion,backstage=false,resize=false,wordCont
 }
 const selected={anchor:{para:0,off:0},focus:{para:0,off:12},text:'当前选中的句子。'};
 
+test('direct chat keeps Word selection live without starting a suggestion or hijacking other tabs',async t=>{
+  const view=await mount(t);
+  const choose=label=>view.renderer.root.findAllByType('label').find(node=>node.findAllByType('span').some(span=>span.children.includes(label))).findByType('input');
+  await act(async()=>choose('对话直改').props.onChange());
+  view.select(selected);await view.pointer();assert.equal(view.calls(),0);
+  await act(async()=>choose('自然段精修').props.onChange());
+  const tab=label=>view.renderer.root.findAllByType('button').find(button=>button.children.includes(label));
+  for(const label of ['历史','关联']){
+    await act(async()=>tab(label).props.onClick());
+    await view.pointer();
+    assert.equal(view.calls(),0);assert.equal(tab(label).props['aria-pressed'],true);
+  }
+  await act(async()=>tab('对话').props.onClick());await view.pointer();assert.equal(view.calls(),1);
+});
+
 test('Word visibly distinguishes originals from workspace versions and lists only conversations owned by this file',async t=>{
   const view=await mount(t);assert(view.text().includes('原稿'));
   view.props.object.metadata={wordEditable:true,workspaceFile:'paper/当前_工作台.docx'};

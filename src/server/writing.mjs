@@ -1,5 +1,4 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { sentenceAnchor, replaceSentence } from '../../dist/writing-document.mjs';
 import { StoreError } from './store.mjs';
 import { WritingEvidence } from './writing-evidence.mjs';
 import { DEFAULT_REVISION_PROMPT, validateSentenceChanges } from '../shared/revision-review.mjs';
@@ -38,6 +37,7 @@ export class SentenceWriting {
   async enqueue({ projectId, objectId, expectedRevision, document, from, to, instruction = DEFAULT_SENTENCE_PROMPT, keywords = '', operationKey, parentJobId = null }, { native = false } = {}) {
     requireThat(typeof instruction === 'string' && instruction.trim() && instruction.length <= 6000 && typeof keywords === 'string' && keywords.length <= 500 && typeof operationKey === 'string' && operationKey.length <= 160 && operationKey, 'INVALID_INPUT', '请填写修改要求，或使用默认提示词。');
     requireThat(native || this.generate, 'MODEL_UNAVAILABLE', '句子改写需要 DSH 原生模型服务。请在 DSH Desktop 打开科研工作台，并确认已选择可用模型。', 503);
+    const { sentenceAnchor } = await import('../../dist/writing-document.mjs');
     let anchor; try { anchor = sentenceAnchor(document, from, to); } catch (error) { throw new StoreError('INVALID_SELECTION', error.message); }
     requireThat(anchor.markdown.length <= 180000, 'ARTICLE_TOO_LARGE', '当前整篇上下文上限为 18 万字，请拆分稿件后重试。', 413);
     return this.store.write(async () => {
@@ -78,6 +78,7 @@ export class SentenceWriting {
   async apply({ projectId, jobId }) {
     const row = this.row(projectId, jobId), input = JSON.parse(row.input), output = row.output ? JSON.parse(row.output) : null;
     requireThat(row.status === 'succeeded' && output?.review === 'pending', 'REVISION_NOT_READY', '这条建议当前不能采用。', 409);
+    const { replaceSentence } = await import('../../dist/writing-document.mjs');
     const text = replaceSentence(input.document, input.from, input.to, output.proposal.replacement);
     return this.store.saveObject({ projectId, objectId: input.objectId, expectedRevision: input.expectedRevision, text }, {
       historyAction: '采用修改：'+output.proposal.reason.slice(0,120),

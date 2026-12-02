@@ -138,8 +138,9 @@ export class ProjectStore {
       const objects = [];
       for (const item of items) {
         const load = !summary || item.id === selectedId;
-        let text = '', contentError = null;
+        let text = '', contentError = null, contentErrorCode = null;
         const metadata = parse(item.metadata);
+        if (metadata.workspaceManaged && !metadata.workspaceReadOnly) delete metadata.preview;
         if (item.kind === 'figure' && item.encoding === 'binary' && !metadata.mimeType) metadata.mimeType = 'image/png';
         if (load) try {
           if (item.encoding === 'utf8') { if (metadata.preview !== undefined) text = metadata.preview; else { const bytes = await this.bytesFor(item); assert(hash(bytes) === item.sha256, 'CONTENT_CHANGED', '文件在工作台外发生变化，原版本仍保留。', 409); text = bytes.toString('utf8'); } }
@@ -147,14 +148,14 @@ export class ProjectStore {
             const working = await this.projectPath(row.id, metadata.workspaceFile), details = await stat(working);
             assert(metadata.bytes === undefined || details.size === metadata.bytes, 'EXTERNAL_CHANGE', '工作区文件在外部更新，请重新扫描后核对。', 409);
             if (item.encoding === 'utf8' && metadata.preview === undefined) assert(await fileHash(working) === item.sha256, 'EXTERNAL_CHANGE', '工作区正文在外部更新，请重新扫描后核对。', 409);
-            else if (metadata.sourceMtimeMs) assert(Math.abs(details.mtimeMs - metadata.sourceMtimeMs) < 2, 'EXTERNAL_CHANGE', '工作区文件在外部更新，请重新扫描后核对。', 409);
+            else if (metadata.sourceMtimeMs && Math.abs(details.mtimeMs - metadata.sourceMtimeMs) >= 2) assert(await fileHash(working) === item.sha256, 'EXTERNAL_CHANGE', '工作区文件在外部更新，请重新扫描后核对。', 409);
             if (item.kind === 'data' && metadata.preview) text = metadata.preview;
           }
-        } catch (error) { contentError = error instanceof StoreError ? error.message : '资料文件暂时不可读取，原记录仍保留。'; }
+        } catch (error) { contentErrorCode = error.code; contentError = error instanceof StoreError ? error.message : '资料文件暂时不可读取，原记录仍保留。'; }
         // Preview text can be megabytes across a project. Keep it only on the
         // visible object; selection mutations return its complete content.
         if (summary && !load) delete metadata.preview;
-        objects.push({ id: item.id, projectId: row.id, kind: item.kind, title: item.title, revision: item.revision, sha256: item.sha256, encoding: item.encoding, text: load ? text : undefined, ...(summary ? { textLoaded: load } : {}), contentError, metadata, createdAt: item.created_at, updatedAt: item.updated_at });
+        objects.push({ id: item.id, projectId: row.id, kind: item.kind, title: item.title, revision: item.revision, sha256: item.sha256, encoding: item.encoding, text: load ? text : undefined, ...(summary ? { textLoaded: load } : {}), contentError, ...(contentErrorCode && {contentErrorCode}), metadata, createdAt: item.created_at, updatedAt: item.updated_at });
       }
       projects.push({ id: row.id, title: row.title, question: row.question, journal: row.journal, language: row.language, isDemo: Boolean(row.is_demo), activeTask: row.active_task, rootPath: row.root_path, workspace: { ...this.workspaceFiles.layouts.get(resolve(row.root_path)), checkpointError: this.workspaceFiles.errors.get(row.id) || null }, createdAt: row.created_at, updatedAt: row.updated_at, objects,
         taskStates,
@@ -256,6 +257,27 @@ export class ProjectStore {
     }
   }
   async refreshWorkspace({ projectId }) { return this.write(() => this.transaction(() => this.scanWorkspaceFiles(projectId))); }
+  async syncExternalWord({projectId, objectId, expectedRevision}) {
+    return this.write(() => this.transaction(async () => {
+      const row = this.object(projectId, objectId), metadata = parse(row.metadata);
+      assert(row.revision === expectedRevision, 'VERSION_CONFLICT', '文稿版本已变化，请重新打开后核对。', 409);
+      assert(row.kind === 'manuscript' && row.encoding === 'binary' && /\.docx$/i.test(metadata.workspaceFile), 'INVALID_WORD', '请选择工作区内的 Word 文稿。');
+      const disk = await this.workspaceFiles.safe(projectId, metadata.workspaceFile);
+      assert((await stat(disk)).size <= 32*1024*1024, 'WORD_TOO_LARGE', 'Word 编辑上限为32 MiB。', 413);
+      const prior = await this.bytesFor(row);
+      if (hash(prior) === row.sha256) {
+        await this.documentHistory.append(projectId, objectId, prior, row.revision, {action:'外部更新前的文稿'});
+      } else {
+        const {path} = await this.documentHistory.repository(projectId,objectId), head = await this.documentHistory.head(path);
+        assert(head && hash(await this.documentHistory.bytes(projectId,objectId,head)) === row.sha256, 'CONTENT_CHANGED', '未找到可验证的旧版历史，未载入外部修改。', 409);
+      }
+      const attached = await this.workspaceFiles.attach(projectId,metadata.workspaceFile,{openOriginal:true});
+      assert(attached === objectId, 'VERSION_CONFLICT', '文件归属已变化，请重新打开后核对。', 409);
+      const latest = this.object(projectId,objectId), bytes = await this.bytesFor(latest);
+      assert(hash(bytes) === latest.sha256 && await fileHash(disk) === latest.sha256, 'EXTERNAL_CHANGE', '文件仍在写入，请在外部编辑器保存完成后重试。', 409);
+      await this.documentHistory.append(projectId,objectId,bytes,latest.revision,{action:'载入磁盘上的 Word 新版'});
+    }));
+  }
   async importWorkspaceFile({ projectId, path, openOriginal=false }) { assert(typeof openOriginal==='boolean','INVALID_INPUT','原稿打开选项不正确。');return this.write(() => this.transaction(async () => { await this.workspaceFiles.list(projectId, dirname(path)); return this.workspaceFiles.attach(projectId, path,{openOriginal}); })); }
   async restoreWordWorkingCopy({projectId,objectId}){return this.write(()=>this.transaction(()=>this.workspaceFiles.restoreWordWorkingCopy(projectId,objectId)))}
   async insertObject(projectId, { kind, title, text = '', bytes, metadata = {} }) {
@@ -267,7 +289,7 @@ export class ProjectStore {
     assert(content.length <= 8 * 1024 * 1024, 'CONTENT_TOO_LARGE', '资料超过当前保存上限。', 413);
     const objectId = id('o'), stamp = now(), encoding = bytes ? 'binary' : 'utf8';
     const paths = await this.workspaceFiles.allocate(projectId, { objectId, kind, title, revision: 1, metadata });
-    await writeFile(paths.versionPath, content, { flag: 'wx' });
+    await this.workspaceFiles.writeVersion(paths.versionPath, content);
     await this.workspaceFiles.publish(projectId, paths.working, content);
     const sha256 = hash(content), rel = paths.version;
     const meta = json({ ...metadata, workspaceManaged: true, workspaceReadOnly: Boolean(bytes), workspaceFile: paths.working, bytes: content.length, mimeType: bytes ? 'image/png' : kind === 'data' ? MIME['.csv'] : MIME['.md'] });
@@ -297,7 +319,13 @@ export class ProjectStore {
       const revision = object.revision + 1, stamp = now(), metadata = parse(object.metadata);
       assert(!metadata.workspaceReadOnly, 'READ_ONLY_SOURCE', '原始资料只读，请另存派生文件。', 409);
       const paths = await this.workspaceFiles.allocate(projectId, { objectId, kind: object.kind, title: object.title, revision, metadata });
-      await writeFile(paths.versionPath, content, { flag: 'wx' });
+      if (object.kind === 'data' && metadata.workspaceManaged && object.path === metadata.workspaceFile) {
+        const prior = await this.workspaceFiles.allocate(projectId, { objectId, kind: object.kind, title: object.title, revision: object.revision, metadata });
+        await this.workspaceFiles.copyVersion(await this.projectPath(projectId, object.path), prior.versionPath, object.sha256);
+        this.db.prepare('UPDATE object_versions SET path=? WHERE object_id=? AND revision=?').run(prior.version, objectId, object.revision);
+      }
+      delete metadata.preview;
+      await this.workspaceFiles.writeVersion(paths.versionPath, content);
       await this.workspaceFiles.publish(projectId, paths.working, content, metadata.workspaceFile ? object.sha256 : null);
       const nextMeta = json({ ...metadata, workspaceFile: paths.working, bytes: content.length });
       this.db.prepare('INSERT INTO object_versions VALUES(?,?,?,?,?,?,?,?)').run(objectId, projectId, revision, paths.version, sha256, 'utf8', nextMeta, stamp);

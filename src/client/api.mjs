@@ -18,7 +18,7 @@ export function createApi() {
   let watchSupported=true;
   let preload;
   const request = async (name, init) => {
-    const timeout=AbortSignal.timeout(name.startsWith('word?')?90000:init?.body && /"(?:openWorkspace|refreshWorkspace|exportWord|saveFigureFromFiles|documentHistory|documentHistoryDetail|restoreDocumentHistory|reviewReminders|applySentence|undoSentence|saveObject|openFormattingConversation|previewWordFormatting|applyWordFormatting|undoWordFormatting|startManuscriptReview|publishReviewComments|prepareReviewRevision|startWordTranslation|adoptWordTranslation|applyText)"/.test(init.body) ? 120000 : 15000);
+    const timeout=AbortSignal.timeout(name.startsWith('word?')?90000:init?.body && /"(?:openWorkspace|syncExternalWord|refreshWorkspace|exportWord|saveFigureFromFiles|documentHistory|documentHistoryDetail|restoreDocumentHistory|reviewReminders|applySentence|undoSentence|saveObject|openFormattingConversation|previewWordFormatting|applyWordFormatting|undoWordFormatting|startManuscriptReview|publishReviewComments|prepareReviewRevision|startWordTranslation|adoptWordTranslation|applyText)"/.test(init.body) ? 120000 : 15000);
     const result = await fetch(`${PREFIX}/${name}`, { ...init, headers: { ...init?.headers, 'x-research-state': 'summary' }, signal: init?.signal ? AbortSignal.any([init.signal,timeout]) : timeout });
     let body; try { body = await result.json(); } catch { throw unavailable(); }
     if (!result.ok) {

@@ -8,6 +8,7 @@ import { installProjectWorkspaces } from './src/server/workspaces.mjs';
 import { installWritingModel } from './src/server/writing-model.mjs';
 import { installNativeSentenceWriting } from './src/server/native-writing.mjs';
 import { installReviewAgents } from './src/server/review-agents.mjs';
+import { installDesktopPane } from './src/server/wordcraft-desktop.mjs';
 
 export const inject = ["connection"];
 const directory = fileURLToPath(new URL("./validation/", import.meta.url));
@@ -21,6 +22,7 @@ export async function apply(ctx, config = {}) {
   for (const path of ROUTES) ctx.effect(() => ctx.connection.fetch.register({ path, methods: /\/(mutate|host-status|word|word-control)$/.test(path) ? ['POST'] : ['GET'], requestBody: 'buffered', fetch: (request) => ready ? runtime.handle(request) : Response.json({ code: 'SERVICE_UNAVAILABLE', error: '正在连接本机工作台…' }, { status: 503, headers: { 'retry-after': '1' } }) }), `research-workbench: ${path}`);
   await runtime.start();
   ready = true;
+  ctx.plugin({inject:['sessionController','sessionQuery'],async apply(scope){await installDesktopPane(scope,runtime);}});
   const hostReceipt = () => runtime.recordDiagnostic('desktop-server-latest', { version: '0.7.1', implementationVersion:'0.12.9', pid: process.pid, node: process.versions.node, executable: process.execPath, routes: ROUTES.length, integrations: { ...runtime.integrations } }).catch(() => {});
   void hostReceipt();
   ctx.effect(() => runtime.onMutation(() => queueMicrotask(() => void hostReceipt())), 'research-workbench: local startup receipt');

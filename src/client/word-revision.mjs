@@ -1,5 +1,15 @@
 import {selectionWithText} from '../shared/word-sentence-update.mjs';
 
+export async function locateRelatedPassage(engine, text, verify) {
+  await verify();
+  const result = await engine.execute('edit.find', {text,special:false});
+  const matches = result.matches?.filter(match=>match.start?.story==='body' && match.end?.story==='body') || [];
+  if (!matches.length) throw Error('这段关联原文已变化，请刷新关联提醒。');
+  if (matches.length!==1) throw Error('正文有多处相同文字，无法唯一定位，请结合段落号核对。');
+  await verify();
+  await engine.execute('select.range',{anchor:matches[0].start,focus:matches[0].end});
+}
+
 export async function wordPosition(api){return{selection:await api.execute('document.selection',{}),view:await api.uiInspect({})}}
 export async function showWordComments(api) {
   const comments = await api.execute('review.comments', {});

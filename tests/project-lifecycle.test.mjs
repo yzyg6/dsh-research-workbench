@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir,mkdtemp,readFile,stat,writeFile,unlink} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,stat,writeFile,unlink,utimes} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
@@ -21,6 +21,32 @@ test('opening the original Word from workspace files restores a missing managed 
     assert.deepEqual(await readFile(join(workspace,metadata.workspaceFile)),bytes);assert.deepEqual(await readFile(original),bytes);
     assert.equal((await r.mutate('prepareWordEdit',{projectId:p,objectId:id})).actionResult.chineseFont,'Noto Sans CJK SC');
   }finally{await r.dispose()}
+});
+
+test('an external Word edit loads into the same object with both Git versions and unchanged disk bytes',async()=>{
+  const {r,p,workspace}=await setup();
+  try {
+    const path=join(workspace,'paper','external.docx');
+    const generate=count=>promisify(execFile)('python',['-I',join(root,'probes/word-reader/create-fixture.py'),'--output',path,'--paragraphs',String(count)],{windowsHide:true});
+    await generate(2);
+    const original=await readFile(path), id=await r.store.importWorkspaceFile({projectId:p,path:'paper/external.docx',openOriginal:true});
+    const selected=async()=> (await r.store.state()).projects.find(project=>project.id===p).objects.find(object=>object.id===id);
+    await utimes(path,new Date(),new Date(Date.now()-60000));
+    assert.equal((await selected()).contentError,null);
+    await generate(4);
+    const external=await readFile(path), before=await selected();
+    assert.equal(before.contentErrorCode,'EXTERNAL_CHANGE');
+    const request={projectId:p,objectId:id,expectedRevision:before.revision};
+    await r.mutate('syncExternalWord',request);
+    assert.equal((await selected()).contentError,null);
+    assert.equal((await selected()).revision,before.revision+1);
+    await assert.rejects(r.mutate('syncExternalWord',request),{code:'VERSION_CONFLICT'});
+    const {head}=await r.store.documentHistory.list(p,id);
+    const {parents}=await r.store.documentHistory.detail(p,id,head);
+    assert.deepEqual(await r.store.documentHistory.bytes(p,id,parents[0]),original);
+    assert.deepEqual(await r.store.documentHistory.bytes(p,id,head),external);
+    assert.deepEqual(await readFile(path),external);
+  } finally { await r.dispose(); }
 });
 
 test('project deletion hides catalog entries, preserves files and history, and reopening the folder restores the same identity',async()=>{

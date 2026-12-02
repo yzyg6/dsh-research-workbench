@@ -3,8 +3,7 @@ import { App } from './App.jsx';
 import { createApi } from './api.mjs';
 import { HostAdapter } from './host-adapter.mjs';
 import { Icon } from './icons.jsx';
-import { objectForTask, TASK_LABELS } from '../shared/model.mjs';
-import { readDocumentPosition } from './document-position.mjs';
+import { TASK_LABELS } from '../shared/model.mjs';
 import { acceptanceMarker, storedMarker } from './native-evidence.mjs';
 import { seedNativeDraft } from './native-fixture.mjs';
 import { NativeSentenceAdapter } from './native-sentence-adapter.mjs';
@@ -16,6 +15,11 @@ const api = createApi();
 const host = new HostAdapter(api);
 const sentenceHost = new NativeSentenceAdapter(api);
 let context;
+let minimized = false;
+function leaveWorkbench(mode) {
+  minimized = mode === 'minimize';
+  context.layout.selectPanel(null);
+}
 
 function NativeBody(props) {
   const session = props.useSession((value) => value);
@@ -69,7 +73,7 @@ function NativeSessions({ info, SessionProvider, renderSlot }) {
   </>;
 }
 function Panel(props) {
-  return <App api={api} onLeave={() => context.layout.selectPanel(null)} nativeRender={(info) => <NativeSessions info={info} SessionProvider={props.SessionProvider} renderSlot={props.renderSlot} />} nativeSentenceRender={info => <NativeSentenceConversation info={info} SessionProvider={props.SessionProvider} renderSlot={props.renderSlot} />} />;
+  return <App api={api} onLeave={leaveWorkbench} nativeRender={(info) => <NativeSessions info={info} SessionProvider={props.SessionProvider} renderSlot={props.renderSlot} />} nativeSentenceRender={info => <NativeSentenceConversation info={info} SessionProvider={props.SessionProvider} renderSlot={props.renderSlot} />} />;
 }
 export function NativeSentenceBody(props) {
   const session = props.useSession(value => value), conversation = props.useConversation(value => value);
@@ -85,7 +89,13 @@ export function NativeSentenceBody(props) {
   const conversationContent=React.useMemo(()=>props.renderFactorySlot('conversation.content',{variant:'embedded',phase:'active',hero:false}),[props.renderFactorySlot]);
   const fillDefault = () => { if (!member || input?.phase !== 'plain'||props.selectionPending) return; if (input?.draft?.trim()&&input.draft!==automaticDraft.current?.text) { setNotice('原生输入框已有文字，已保留。可直接编辑后发送。'); return; } const text=props.reviewInstruction||defaultRequest();props.inputActions.setDraft(text); props.inputActions.persistDraft();automaticDraft.current={jobId:props.jobId,text}; setNotice(props.reviewInstruction?'已填入审阅提示词。发送后可在「对照」中决定是否采用。':'默认要求已填入原生输入框，确认模型后发送。'); };
   React.useEffect(()=>{
-    if(props.conversationOnly){preparedSelection.current=null;return}
+    if(props.conversationOnly){
+      preparedSelection.current=null;
+      if(automaticDraft.current?.text && member && input?.phase==='plain' && input.draft===automaticDraft.current.text){
+        props.inputActions.setDraft('');props.inputActions.persistDraft();
+      }
+      automaticDraft.current=null;return;
+    }
     if((!props.autoSelectionDraft&&!props.reviewInstruction)||props.conversationOnly||!props.selectedText||props.selectionPending||!member||input?.phase!=='plain'||preparedSelection.current===props.jobId)return;
     preparedSelection.current=props.jobId;
     if(input.draft?.trim()&&input.draft!==automaticDraft.current?.text){setNotice('已切换当前选句；输入框已有内容已保留，请核对修改要求后发送。');return}
@@ -128,11 +138,17 @@ function NativeSentenceConversation({ info, SessionProvider, renderSlot }) {
   const discussion=info.job.conversationOnly||['adopted','undone'].includes(info.job.output?.review);
   return <div className="rw-native-sentence-frame" data-native-sentence-session-id={shown.sessionId}><NativeBoundary key={shown.sessionId}><SessionProvider session={shown.ref}>{renderSlot(NS + '.sentence-session', { jobId: info.job.id,conversationKind:info.job.conversationKind, conversationOnly: discussion,selectedText:discussion?'':info.job.original||info.job.output?.original,selectionPending:info.selectionPending||record?.status!=='ready',autoSelectionDraft:info.autoSelectionDraft,reviewInstruction:discussion?null:info.reviewInstruction||info.job.reviewInstruction }, { only: 'native' })}</SessionProvider></NativeBoundary></div>;
 }
-function OpenButton() { return <button type="button" title="打开科研工作台" aria-label="科研工作台" onClick={() => context.layout.selectPanel(NS)} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '7px 9px', border: 0, borderRadius: 6, color: 'inherit', background: 'transparent', cursor: 'pointer', fontSize: 12 }}><Icon name="brand" size={16} />科研工作台</button>; }
+function OpenButton() {
+  const panelInfo = context.layout.panelInfo;
+  const canResume = React.useSyncExternalStore(listener => panelInfo.subscribe(listener), () => minimized && panelInfo.getSnapshot().activePanelId !== NS);
+  const label = canResume ? '恢复科研工作台' : '科研工作台';
+  return <button type="button" title={label} aria-label={label} onClick={() => context.layout.selectPanel(NS)} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '7px 9px', border: 0, borderRadius: 6, color: 'inherit', background: 'transparent', cursor: 'pointer', fontSize: 12 }}><Icon name="brand" size={16} />{label}</button>;
+}
 function WorkbenchRailIcon(){return <Icon name="brand" size={18}/>}
 export const inject = ['slots', 'layout'];
 export function apply(ctx) {
   context = ctx;
+  minimized = false;
   ctx.effect(()=>ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id:NS,order:-5,label:()=> '科研工作台'},WorkbenchRailIcon)),NS+': pinned sidebar entry');
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: NS, children: { [NS + '.session']: { kind: 'list', scope: 'session' }, [NS + '.sentence-session']: { kind: 'list', scope: 'session' } } }, Panel)), NS + ': project workspace');
   ctx.effect(() => ctx.slots.inject(NS + '.session', () => ctx.slots.register({ name: NS + '.session', id: 'native' }, NativeBody)), NS + ': native sessions');
@@ -141,33 +157,6 @@ export function apply(ctx) {
   ctx.inject(['sessions'], (scope) => { host.setSessions(scope.sessions); sentenceHost.setSessions(scope.sessions); scope.effect(() => () => { host.setSessions(null); sentenceHost.setSessions(null); }, NS + ': native availability'); });
   ctx.effect(() => () => host.dispose(), NS + ': session ownership');
   ctx.effect(() => () => sentenceHost.dispose(), NS + ': sentence session ownership');
-  ctx.effect(() => {
-    const controller = new AbortController();
-    let timer;
-    let active = ctx.layout.panelInfo.getSnapshot().activePanelId === NS;
-    const prepare = () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        if (active || controller.signal.aborted) return;
-        const state = await api.preload(controller.signal);
-        if (!state || controller.signal.aborted) return;
-        const project = state.projects.find(item => item.id === state.activeProjectId);
-        if (project?.activeTask !== 'writing') return;
-        const object = objectForTask(project, 'writing');
-        if (object?.encoding === 'binary' && /\.docx$/i.test(object.metadata?.workspaceFile || object.title) &&
-            readDocumentPosition(project, object, 'word-mode') !== 'read') {
-          await api.wordcraftAssets(controller.signal).catch(() => {});
-        }
-      }, 250);
-    };
-    if (!active) prepare();
-    const unsubscribe = ctx.layout.panelInfo.subscribe(() => {
-      const selected = ctx.layout.panelInfo.getSnapshot().activePanelId === NS;
-      if (active && !selected) prepare();
-      active = selected;
-    });
-    return () => { clearTimeout(timer); controller.abort(); unsubscribe(); };
-  }, NS + ': preload');
   ctx.effect(() => {
     let timer;
     const publish = () => {
@@ -190,5 +179,5 @@ export function apply(ctx) {
   const migrating = !localStorage.getItem(NS + ':project-ui-v1') && Boolean(localStorage.getItem(NS + ':phase0:v1'));
   localStorage.setItem(NS + ':project-ui-v1', '1');
   if (localStorage.getItem(NS + ':opened') === '1' || migrating) ctx.layout.selectPanel(NS);
-  ctx.effect(() => ctx.layout.panelInfo.subscribe(() => { localStorage.setItem(NS + ':opened', ctx.layout.panelInfo.getSnapshot().activePanelId === NS ? '1' : '0'); }), NS + ': navigation');
+  ctx.effect(() => ctx.layout.panelInfo.subscribe(() => { const opened = ctx.layout.panelInfo.getSnapshot().activePanelId === NS; if (opened) minimized = false; localStorage.setItem(NS + ':opened', opened ? '1' : '0'); }), NS + ': navigation');
 }

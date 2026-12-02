@@ -116,6 +116,7 @@ export class WorkspaceRuntime {
       case 'removeProject': await this.store.removeProject(data); break;
       case 'openWorkspace': actionResult = { projectId: await this.store.openWorkspace(data) }; break;
       case 'refreshWorkspace': await this.store.refreshWorkspace(data); break;
+      case 'syncExternalWord': await this.store.syncExternalWord(data); break;
       case 'importWorkspaceFile': actionResult = { objectId: await this.store.importWorkspaceFile(data) }; break;
       case 'restoreWordWorkingCopy': actionResult={objectId:await this.store.restoreWordWorkingCopy(data)};break;
       case 'reconnectNativeSentence': await this.nativeWriting.ensureReady();return {actionResult:{ready:true}};

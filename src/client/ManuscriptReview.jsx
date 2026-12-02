@@ -17,6 +17,7 @@ export function ManuscriptReviewPanel({ api, projectId, objectId, revision, busy
   const [target, setTarget] = React.useState(null);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState('');
+  const [readError, setReadError] = React.useState('');
   const [newReview, setNewReview] = React.useState(false);
   const [finding, setFinding] = React.useState(origin?.findingId || '');
   const [graphFocus, setGraphFocus] = React.useState(origin?.findingId || '');
@@ -55,10 +56,11 @@ export function ManuscriptReviewPanel({ api, projectId, objectId, revision, busy
         const next = await api.reviewStatus(projectId, objectId, selected, controller.signal);
         if (!controller.signal.aborted) {
           setSnapshot(next);
+          setReadError('');
           delay = isActive(next.status) ? 800 : 3500;
         }
       } catch (error) {
-        if (!controller.signal.aborted) setError(error.message);
+        if (!controller.signal.aborted) setReadError(error.message);
       }
       if (!controller.signal.aborted) timer = setTimeout(read, delay);
     };
@@ -154,7 +156,7 @@ export function ManuscriptReviewPanel({ api, projectId, objectId, revision, busy
       </div>}
       {!snapshot && !error && <p role="status">正在读取审阅记录…</p>}
       {snapshot && !ready && <p role="status">DSH 子智能体服务暂未就绪。</p>}
-      {error && <p className="rw-sentence-warning" role="alert">{error}</p>}
+      {(error||readError) && <p className="rw-sentence-warning" role="alert">{error||readError}</p>}
       {!!snapshot?.id && <>
         <p className="rw-review-bubble" data-role="user">{snapshot.instruction}</p>
         <p role="status"><strong>{snapshot.phase}</strong>{snapshot.commentRevision && <> · 已写入工作区版本 {snapshot.commentRevision}</>}</p>

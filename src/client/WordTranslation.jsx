@@ -176,7 +176,7 @@ export function WordTranslationPanel({ api, active, project, object, editMode, b
         {chapter?.units.some(unit => unit.source.includes('⟦')) && <small className="rw-translation-hint">‹› 标记原 Word 中的对象或格式边界，编辑译文时请保留对应编号。</small>}
         <div className="rw-translation-columns" aria-hidden="true"><strong>中文原文</strong><strong>英文译文</strong></div>
         {chapter?.units.map((unit, index) => <article key={unit.id} className="rw-translation-row" aria-label={`第 ${index + 1} 段中英对照`}>
-          <div><p>{readable(unit.source)}</p>{unit.path && editMode && <button className="rw-quiet" disabled={busy} onClick={() => void run(() => onLocate(unit.path))}>定位原文</button>}</div>
+          <div><p>{readable(unit.source)}</p>{unit.path && editMode && <button className="rw-quiet" disabled={busy || stale} title={stale?'原稿已有新版，旧译稿的位置可能不再对应':undefined} onClick={() => void run(() => onLocate(unit.path,snapshot.sourceRevision))}>定位原文</button>}</div>
           <div>
             {editor?.id === unit.id ? <>
               <textarea aria-label="编辑英文译文" lang="en" value={editor.text} onChange={event => setEditor({ ...editor, text:event.target.value })}/>

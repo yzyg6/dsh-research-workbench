@@ -1,9 +1,19 @@
+// English correction categories adapted from https://github.com/harentius/GrammifyAI/blob/3a39fedcd60ddba8d81221c628f45e7524afe886/GrammifyAI/ErrorCategory.swift
+export const ENGLISH_GRAMMAR_CHECK = '先查主谓一致、冠词与可数性、时态与体、介词搭配、修饰语归属、并列和比较结构，再看措辞是否符合本领域学术英语习惯。通顺准确的原句原样保留。保留作者的限定语、否定、统计含义和引文归属。';
+const englishGrammar = '遇到英文正文、标题或题注时，按原句及上下文校订英文。' + ENGLISH_GRAMMAR_CHECK + '必要纠错与可选润色分别用中文说明，改句用英文。';
+const englishEditingFocus = [
+  '沿着相邻句的研究对象和指代读一遍，让已交代的信息承接下一句的新信息。只在原文确有转折、递进或因果关系时写出相应连接词。将逐字翻译造成的搭配换成本领域常用表达，例如讨论机制时用 discuss the mechanism，涉及讨论主体时保留该主体。',
+  '依句意选时态。已经实施的步骤可用过去时，引用当前图表可用现在时；不要机械统一整节的时态。按已知期刊要求或稿件一贯用法统一英美拼写，主动和被动语态均可采用。',
+  '区分会改变研究解释的词。例如 associated with 表示关联，may 表示推测，均须保留原有证据强度。遇到代词有多个可能指代且上下文无法判定时，保留原意并在说明中指出歧义。',
+].join('\n');
+
 export const CHANGE_LABELS = { unchanged: '未修改', wording: '词语表达', structure: '句式调整', meaning: '意思改变' };
 const scientificVoice = '沿用作者的术语、语气和句式习惯。让句子直接说清研究对象、做法、发现或解释，用具体主语和动词。删掉空泛铺垫、固定套话、机械排比、无依据拔高和重复总结，保留有实际作用的过渡及限定。术语按原定义使用，避免为了显得不同而机械换词。通读成稿后，对照原文核对数字、单位、归因、范围和确定程度。';
 export const MANUSCRIPT_SECTION_RULE = '章节约束优先于重排和补证据的建议。正文分设方法与结果时，方法部分写研究对象、数据来源、纳排标准、分析流程和指标定义。估计值、组间差异、效应量、显著性和结果图表中的发现留在结果部分，禁止把这些结果前移、复制或改述进方法部分。需要衔接时，说明将报告的指标或指向相应结果小节。若方法原文已混入结果，在修改说明中标出应移至的结果小节，等两处都能编辑时再移动。';
-export const SCIENTIFIC_STYLE = '提高科学表达的准确性、清晰度与逻辑性。保留原意、数字、单位、比较对象、否定、适用条件、确定程度与引用。保留影响结论的真实局限与不确定性，不掩盖不利结果。不补造数据或文献，按原有证据表达相关性、因果和确定程度。用已有结果讲清贡献，删去针对假想质疑的辩解。资料缺口和核实建议放在修改说明中。无须修改的句子原样保留。' + MANUSCRIPT_SECTION_RULE + scientificVoice;
+export const SCIENTIFIC_STYLE = '提高科学表达的准确性、清晰度与逻辑性。保留原意、数字、单位、比较对象、否定、适用条件、确定程度与引用。保留影响结论的真实局限与不确定性，不掩盖不利结果。不补造数据或文献，按原有证据表达相关性、因果和确定程度。用已有结果讲清贡献，删去针对假想质疑的辩解。资料缺口和核实建议放在修改说明中。无须修改的句子原样保留。' + MANUSCRIPT_SECTION_RULE + scientificVoice + '\n' + englishGrammar;
 export const PROMPT_TEMPLATES = [
   { id: 'scientific', title: '科学润色（默认）', prompt: SCIENTIFIC_STYLE },
+  { id: 'english-grammar', title: '英文语法与地道表达', prompt: SCIENTIFIC_STYLE + '\n本轮专注英文语言编辑。\n' + englishEditingFocus },
   { id: 'concise', title: '精简与去 AI 味', prompt: SCIENTIFIC_STYLE + '本轮重点：压缩重复与空话，使用具体主语和动词，不按词语黑名单机械替换，不删除独立信息。' },
   { id: 'logic', title: '句式与逻辑衔接', prompt: SCIENTIFIC_STYLE + '本轮重点：调整句式与信息顺序，使论点、证据和解释衔接自然，不更改因果关系或论证强度。' },
   { id: 'evidence', title: '证据与科学措辞', prompt: SCIENTIFIC_STYLE + '本轮重点：核对量化表述、比较基准、适用范围和证据强度。没有直接支持的文献不列为依据，疑点列在说明中。' },
@@ -19,6 +29,7 @@ export const MANUSCRIPT_REVISION_GUIDANCE = [
   '优先使用稿件、图表、附录和本轮材料中实际可核验的数据、方法细节与文献，让正文具体而饱满。说明每项补入证据的出处及适用范围，区分本研究的结果与外部文献的发现，禁止编造数字、实验、引文或出处。',
   '资料不足时，先用现有证据把主张写到成立的范围，给出能用的表述。只有具体缺项实质影响核心结论、且无法用现有材料或收窄表述处理时，才单独列出最小核对事项。保留影响理解的真实局限、反向结果和不确定性。',
   scientificVoice,
+  englishGrammar,
 ].join('\n');
 export const MANUSCRIPT_REVIEW_GUIDANCE = MANUSCRIPT_REVISION_GUIDANCE + '\n每条审阅建议引用所在段落的连续原句，说明这段能更好地讲清什么，并给出现在就能执行的改法，例如可采用的句式、调整后的段落顺序，或可补入的具体证据及其位置。';
 
@@ -29,6 +40,14 @@ export const MANUSCRIPT_REVIEW_TEMPLATES = [
       '概括本节回答的问题、最有分量的发现及其出处。明确研究成果对哪些读者有用，这个价值如何由现有结果建立。先让读者看见稿件已经完成的工作。',
       '检查摘要、引言和结论是否围绕同一项贡献，方法中的对象、条件和比较基准能否接到结果。指出结果部分内部应优先呈现的发现、可以写得更具体的句子，以及可用可追溯证据替换的空泛概括。',
       '若某个主张承担了超过证据范围的任务，给出更准确的替换表述，并指出稿件还能围绕哪条已经成立的发现展开。',
+    ],
+  },
+  {
+    id: 'english-grammar', title: '英文语法与期刊表达',
+    focus: [
+      '本轮是英文语言审阅。将注意力放在作者已有英文表述上，按影响理解的程度选取问题。有实质语法错误时优先纠正；准确但略显生硬的表达仅列为可选润色。英文已经自然准确时，可直接结束该节审阅。',
+      englishEditingFocus,
+      '逐字引用出现问题的英文原句或连续短语。用中文指出具体错误或搭配问题，例如说明谓语对应哪个主语。在 suggestion 中给出与引用范围对应、可直接替换的英文。问题只涉及语言时，修改步骤限于语言编辑。',
     ],
   },
   {

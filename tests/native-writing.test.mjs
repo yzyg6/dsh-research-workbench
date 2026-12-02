@@ -89,7 +89,9 @@ test('the writing task conversation is reused by discussion and successive selec
   const discussion=await runtime.nativeWriting.open(args);assert.equal(runtime.nativeWriting.findSession(sid).id,discussion);
   const first=await runtime.nativeWriting.prepare(args),next=await runtime.nativeWriting.prepare({...args,from:15,to:20});
   for(const id of [discussion,first,next])assert.equal(JSON.parse(runtime.writing.row(args.projectId,id).input).nativeSessionId,sid);
-  assert.equal(runtime.nativeWriting.conversations(args.projectId).length,1);assert.equal(named,1);assert.equal(attached,3);
+  let ownerLookups=0;const lookup=runtime.nativeWriting.sessionOwner.bind(runtime.nativeWriting);
+  runtime.nativeWriting.sessionOwner=sessionId=>{ownerLookups++;return lookup(sessionId)};
+  assert.equal(runtime.nativeWriting.conversations(args.projectId).length,1);assert.equal(ownerLookups,1);assert.equal(named,1);assert.equal(attached,3);
   const context=await runtime.nativeWriting.readContext(sid,'甲烷');assert.equal(context.selectionId,next);await runtime.dispose();
 });
 

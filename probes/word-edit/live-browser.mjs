@@ -204,7 +204,7 @@ try{
     const composer=`document.querySelector('textarea[aria-label="审阅要求"]')`;
     const picker=`document.querySelector('select[aria-label="审阅重点模板"]')`;
     assert.equal(await evaluate(picker+'.value'),'overview');
-    assert.equal(await evaluate(picker+'.options.length'),7);
+    assert.equal(await evaluate(picker+'.options.length'),MANUSCRIPT_REVIEW_TEMPLATES.length);
     const choose=id=>evaluate(`(()=>{const select=${picker};select.value=${JSON.stringify(id)};select.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     await evaluate(`document.querySelector('[aria-label="审阅重点"] .rw-word-module-preview-toggle').click()`);
     const templatePreview=`document.querySelector('[aria-label="审阅重点"] .rw-word-template-preview:not([hidden])')`;
@@ -419,7 +419,7 @@ try{
     await evaluate(button('审阅')+'.click()');
     await waitFor(`${findingState('1-1','adopted')}==='已解决'&&document.querySelector('[data-finding-id="1-1"]').open`);
     assert.equal(await evaluate(`document.querySelector('.rw-review-resolution-count').textContent.trim()`),'已解决 1/2 条');
-    console.log(JSON.stringify({manuscriptAudit:true,reviewTemplates:7,draftPreserved:true,realWordcraftWasm:true,commentPaneOpened:true,commentsSurviveExport:true,chapterHandoff:true,humanAdopted:true,reviewResolved:true,originalPreserved:true}));
+    console.log(JSON.stringify({manuscriptAudit:true,reviewTemplates:MANUSCRIPT_REVIEW_TEMPLATES.length,draftPreserved:true,realWordcraftWasm:true,commentPaneOpened:true,commentsSurviveExport:true,chapterHandoff:true,humanAdopted:true,reviewResolved:true,originalPreserved:true}));
     }
     }
   }else if(chapterMode){

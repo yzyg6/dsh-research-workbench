@@ -37,6 +37,21 @@ test('failed startup offers an in-page retry and a successful retry clears the c
   assert.equal(signal.aborted, true);
 });
 
+test('minimize and exit request distinct host navigation without cancelling jobs', async t => {
+  environment(t);
+  const modes = [];
+  const api = { bootstrap: async () => ({ projects: [], activeProjectId: null }) };
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(App, { api, onLeave: mode => modes.push(mode) })); });
+    const minimize = renderer.root.findByProps({ 'aria-label': '最小化科研工作台' });
+    await act(async () => { minimize.props.onClick(); minimize.props.onClick(); });
+    const exit = renderer.root.findAllByType('button').find(button => button.children.includes('保存并退出工作台'));
+    await act(async () => { exit.props.onClick(); });
+    assert.deepEqual(modes, ['minimize', 'exit']);
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
+});
+
 test('a late startup response after closing the panel cannot overwrite the draft recovery cache', async t => {
   const writes = environment(t); let finish, signal, renderer;
   const api = { bootstrap(options) { signal = options.signal; return new Promise(resolve => { finish = resolve; }); } };
@@ -45,4 +60,13 @@ test('a late startup response after closing the panel cannot overwrite the draft
   const before = writes();
   await act(async () => { finish({ projects: [], activeProjectId: null }); });
   assert.equal(signal.aborted, true); assert.equal(writes(), before);
+});
+
+test('closing the panel cancels a refresh already triggered by a change notification', async t => {
+  environment(t); let renderer, refreshSignal, calls=0;
+  const api={ stamp:async()=>({stamp:'new'}), watchState:async()=>({stamp:'new'}),
+    bootstrap(options){ if (++calls===1) return Promise.resolve({projects:[], stamp:'old'}); refreshSignal=options?.signal; return new Promise(resolve=>refreshSignal?.addEventListener('abort',()=>resolve({projects:[],stamp:'new'}))); } };
+  await act(async()=>{renderer=create(React.createElement(App,{api}));});
+  await act(async()=>renderer.unmount());
+  assert.equal(calls,2);assert.equal(refreshSignal?.aborted,true);
 });

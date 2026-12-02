@@ -43,13 +43,13 @@ export class DocumentHistory {
     if(this.store.wordWorker)return(await this.store.wordWorker.call({historyBase64:bytes.toString('base64')})).text;
     return(await run('python',['-I','-X','utf8',fileURLToPath(new URL('./history-text.py',import.meta.url))],bytes)).toString('utf8');
   }
-  async append(projectId,objectId,bytes,revision,{action='保存文稿',restoredFrom=null}={}){
+  async append(projectId,objectId,bytes,revision,{action='保存文稿',restoredFrom=null,operation}={}){
     const object=this.store.object(projectId,objectId),{path,git,format}=await this.repository(projectId,objectId),parent=await this.head(path);
     const content=createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
     const known=this.last.get(path);
     if(parent&&(known?.commit===parent?known.content:(await git('rev-parse',parent+':document')).toString().trim())===content){this.last.set(path,{commit:parent,content});return parent}
     const text=await this.text(bytes,object.encoding);
-    const meta={revision,action,restoredFrom,objectId,projectId,title:object.title,encoding:object.encoding,at:new Date().toISOString()};
+    const meta={revision,action,restoredFrom,objectId,projectId,title:object.title,encoding:object.encoding,at:new Date().toISOString(),...(operation&&{operationId:operation.id,replaced:operation.replaced,sha256:operation.sha256})};
     const staging='refs/workbench/'+randomUUID(),chunks=[];
     const add=value=>chunks.push(Buffer.isBuffer(value)?value:Buffer.from(value));
     const data=value=>{const bytes=Buffer.isBuffer(value)?value:Buffer.from(value);add(`data ${bytes.length}\n`);add(bytes);add('\n')};

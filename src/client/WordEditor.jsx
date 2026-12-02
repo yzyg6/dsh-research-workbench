@@ -10,7 +10,7 @@ import {setWordRibbon,readWordRibbon,rememberWordRibbon,isWordOpenPage,showWordD
 import {WordWorkspaceFiles} from './WordWorkspaceFiles.jsx';
 import { Icon } from './icons.jsx';
 import {WordLiveEditor,connectWordLive} from './word-live.mjs';
-import {wordPosition,restoreWordPosition,readReviewContext,mirrorReviewRevision,mirrorWordRevision,showWordComments} from './word-revision.mjs';
+import {wordPosition,restoreWordPosition,readReviewContext,mirrorReviewRevision,mirrorWordRevision,showWordComments,locateRelatedPassage} from './word-revision.mjs';
 import {prepareWordBoot,readWordDocument} from './word-boot.mjs';
 import {readDocumentPosition,rememberDocumentPosition} from './document-position.mjs';
 import { ManuscriptReviewPanel } from './ManuscriptReview.jsx';
@@ -44,6 +44,8 @@ export function WordEditor({api,project,object,sentence,onSaved,registerSave,onD
   const showTranslation=()=>{setTranslationVisited(true);setTab('translation')};
   const selectBatchFinding=React.useCallback(findingId=>setBatchOwner(owner=>owner&&owner.findingId!==findingId?{...owner,findingId}:owner),[]);
   const selectionFlow=React.useRef({read:0,running:false,queued:null,lastKey:null,generation:0,closed:false});
+  const selectionView=React.useRef(null);
+  selectionView.current={tab,revisionMode};
   const discussionOperation=React.useRef(null),[dialogBusy,setDialogBusy]=React.useState(false);
   const [dialogError,setDialogError]=React.useState('');
   const [filePicker,setFilePicker]=React.useState(false),[fileBusy,setFileBusy]=React.useState(false),[fileError,setFileError]=React.useState('');
@@ -71,7 +73,7 @@ export function WordEditor({api,project,object,sentence,onSaved,registerSave,onD
     if(event.currentTarget.hasPointerCapture?.(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);
   };
   const restore=async commit=>{await save();locked(true);try{const next=await api.mutate('restoreDocumentHistory',{projectId:project.id,objectId:object.id,commit,expectedRevision:loadedRevision.current});onSaved(next);setNotice('已恢复为新的历史版本，后续历史保留。')}finally{locked(false)}};
-  const locate=async text=>{try{if(!bridge.current)throw Error('请切换至 Word 编辑模式查找。');await bridge.current.execute('edit.find',{text:text.slice(0,80),special:false});setNotice('已在 Word 中查找相关段落。')}catch(e){setError(e.message)}};
+  const locate=async text=>{try{const engine=bridge.current;if(!engine)throw Error('请切换至 Word 编辑模式查找。');await locateRelatedPassage(engine,text,async()=>{if(bridge.current!==engine||loadedRevision.current!==object.revision)throw Error('文稿已切换或更新，请重新定位。');await ensureManaged()});setNotice('已在左侧 Word 中选中相关原文。')}catch(e){setError(e.message)}};
   const markDirty=value=>{dirty.current=value;live.current.onDirty(value)};
   const report=(stage,info={})=>{const {project,object}=live.current;void api.mutate('wordEditorStatus',{projectId:project.id,objectId:object.id,revision:loadedRevision.current,stage,instanceId:metrics.current.instanceId,engineDirty:info.dirty,bootMs:performance.now()-metrics.current.started,wasmBytes:frame.current?.contentWindow?.wordcraftMemoryBytes?.()||metrics.current.wasmBytes,heapBytes:performance.memory?.usedJSHeapSize,...info.perf}).catch(()=>{})};
   const locked=value=>{const active=value||liveOperation.current||Boolean(revisionOperation.current);if(frame.current)frame.current.inert=active;setBusy(active)};
@@ -176,8 +178,6 @@ export function WordEditor({api,project,object,sentence,onSaved,registerSave,onD
     return operation;
   };
   const capture=async(explicit=false)=>{
-    if(tab==='audit'||tab==='translation'||(tab==='review'&&batchOwner))return;
-    if(revisionMode==='chapter'&&!explicit)return;
     if(!bridge.current||busy||liveOperation.current||opening.current||saveOperation.current||fileOperation.current)return;
     const flow=selectionFlow.current,read=++flow.read,generation=flow.generation;
     const active=()=>!flow.closed&&generation===flow.generation;
@@ -185,9 +185,10 @@ export function WordEditor({api,project,object,sentence,onSaved,registerSave,onD
     try{
       const [info,selection]=await Promise.all([bridge.current.uiInspect({}),bridge.current.execute('document.selection',{})]);if(!active()||read!==flow.read)return;
       if(isWordOpenPage(info)){await fileActions.current?.open();return}
+      if(selectionView.current.tab!=='chat'||revisionMode!==selectionView.current.revisionMode||revisionMode==='direct'||(revisionMode==='chapter'&&!explicit))return;
       if(info.ui?.backstage||filePicker||!live.current.sentence.onNativePrepare)return;
       await ensureManaged(info);
-      if(!active()||read!==flow.read)return;
+      if(!active()||read!==flow.read||selectionView.current.tab!=='chat')return;
       if(!selection.text?.trim()||selection.text.length>(revisionMode==='chapter'?18000:8000)){
         if(explicit)setSelectionFeedback({state:'error',error:'请在 Word 中选中一节正文后再使用选区。'});
         return;
@@ -396,13 +397,13 @@ export function WordEditor({api,project,object,sentence,onSaved,registerSave,onD
     const visible=()=>{if(document.visibilityState!=='hidden')void refresh()};document.addEventListener('visibilitychange',visible);
     return()=>{closed=true;clearInterval(timer);document.removeEventListener('visibilitychange',visible)};
   },[jobId,sidebarOpen]);
-  const jobs=sentence.jobs||[],relevant=jobs.filter(job=>job.type==='writing.sentence'&&!job.conversationOnly&&(job.output?.objectId||job.objectId)===object.id),job=jobs.find(job=>job.id===jobId),reviewJob=jobs.find(item=>item.id===reviewJobId)||job,undoable=relevant.find(job=>job.output?.review==='adopted'&&job.output.appliedRevision===object.revision);
+  const jobs=(sentence.jobs||[]).filter(item=>(item.output?.objectId||item.objectId)===object.id),relevant=jobs.filter(job=>job.type==='writing.sentence'&&!job.conversationOnly),job=jobs.find(job=>job.id===jobId),reviewJob=reviewJobId?jobs.find(item=>item.id===reviewJobId):job,undoable=relevant.find(job=>job.output?.review==='adopted'&&job.output.appliedRevision===object.revision);
   const completedHandoff=reviewHandoff&&jobs.find(item=>item.id===reviewHandoff.jobId&&item.output?.proposal);
   React.useEffect(()=>{
     if(!completedHandoff||tab!=='chat'||jobId!==completedHandoff.id)return;
     setBatchOwner(null);setReviewJobId(completedHandoff.id);setTab('review');setReviewHandoff(null);
   },[completedHandoff?.id,tab,jobId]);
-  const scopeMismatch=Boolean(job&&!job.conversationOnly&&!['adopted','undone'].includes(job.output?.review)&&((job.conversationKind==='chapter')!==(revisionMode==='chapter')));
+  const scopeMismatch=Boolean(job&&!job.conversationOnly&&!['adopted','undone'].includes(job.output?.review)&&(revisionMode==='direct'||(job.conversationKind==='chapter')!==(revisionMode==='chapter')));
   const selectionPending=selectionFeedback?.state==='pending',selectionBlocked=scopeMismatch||selectionPending||selectionFeedback?.state==='error'||dialogBusy||fileBusy,interactionBusy=busy||selectionPending||dialogBusy||fileBusy;
   const scopeVisible=mode==='edit'&&sentence.onNativePrepare&&tab==='chat';
   const scopeText=selectionFeedback?.text||(!scopeMismatch&&!job?.conversationOnly?job?.original:'');
@@ -468,9 +469,10 @@ export function WordEditor({api,project,object,sentence,onSaved,registerSave,onD
       expectedRevision:mode==='edit'?loadedRevision.current:current.object.revision,wordSelection,
     })).actionResult;
   };
-  const locateTranslation=async path=>{
+  const locateTranslation=async (path,revision)=>{
     if(!bridge.current)throw Error('请切换到 Word 编辑模式。');
-    await ensureManaged();
+    const current=await ensureManaged();
+    if(current.dirty||dirty.current||revision!==loadedRevision.current)throw Error('正文已变化，无法按旧译稿的位置定位。');
     const point={story:'body',path,off:0};
     await bridge.current.execute('select.range',{anchor:point,focus:point});
     void rememberViewport({includeCaret:true});
@@ -659,7 +661,7 @@ export function WordEditor({api,project,object,sentence,onSaved,registerSave,onD
       <WordConversationDocument project={project} object={object} sessionId={job?.nativeSessionId}/>
       {scopeVisible&&<WordRevisionScope mode={revisionMode} disabled={interactionBusy}
         canUseSelection={!interactionBusy&&!phase} feedback={selectionFeedback} text={scopeText} connecting={dialogBusy}
-        onModeChange={value=>{setRevisionMode(value);selectionFlow.current.lastKey=null;setSelectionFeedback(null)}}
+        onModeChange={value=>{const flow=selectionFlow.current;flow.read++;flow.generation++;flow.queued=null;flow.lastKey=null;setRevisionMode(value);setSelectionFeedback(null);if(value==='direct'){setReviewHandoff(null);void openConversation({preserveReview:true})}}}
         onUseSelection={()=>void capture(true)} onRetry={()=>void captureRef.current(revisionMode==='chapter')} onTranslate={api.translationStatus?showTranslation:null}/>}
       {tab!=='audit'&&dialogError&&<div className="rw-word-connection-status" role="status"><span>{dialogError}</span>{job&&<button className="rw-quiet" disabled={dialogBusy} onClick={()=>void openConversation()}>重新连接</button>}</div>}
       {!scopeVisible&&tab==='chat'&&dialogBusy&&<p className="rw-native-sentence-notice" role="status">正在打开论文对话…</p>}
@@ -673,7 +675,8 @@ export function WordEditor({api,project,object,sentence,onSaved,registerSave,onD
             await onSelectObject(target);
           }}/>}
         {tab==='audit'&&sidebarOpen&&<ManuscriptReviewPanel api={api} projectId={project.id} objectId={object.id} revision={object.revision} origin={auditOrigin} busy={interactionBusy||(mode==='edit'&&Boolean(phase))} onStart={startAudit} onPublish={publishAudit} onShowComments={mode==='edit'?requestCommentPane:null} onLocate={locateAudit} onPrepare={prepareAuditRevision} onOpenComparison={openAuditComparison} onStartBatch={startReviewBatch} onOpenBatch={openReviewBatch}/>}
-        {tab==='history'&&<DocumentHistory api={api} project={project} object={object} onRestore={restore}/>}<div className="rw-related-container" hidden={tab!=='related'}>{!phase&&tab==='related'&&<RelatedReminders api={api} project={project} object={object} onLocate={locate} onCount={setReminderCount}/>}</div></div>
+        {tab==='review'&&!batchOwner&&!reviewJob?.output?.proposal&&<p role="status">这条建议尚未载入。请从审阅结果或修改记录重新选择。</p>}
+        {sidebarOpen&&tab==='history'&&<DocumentHistory api={api} project={project} object={object} onRestore={restore}/>}<div className="rw-related-container" hidden={tab!=='related'}>{sidebarOpen&&!phase&&tab==='related'&&<RelatedReminders api={api} project={project} object={object} onLocate={locate} onCount={setReminderCount}/>}</div></div>
     </aside></div>
   </section>;
 }

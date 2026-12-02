@@ -1,5 +1,6 @@
 import { StoreError } from './store.mjs';
 import { structuredAgentReply } from './agent-text.mjs';
+import { ENGLISH_GRAMMAR_CHECK } from '../shared/revision-review.mjs';
 
 const PARALLEL = 3;
 const ready = state => ['ready','adopted','empty'].includes(state.state);
@@ -72,7 +73,7 @@ const TASKS = {
   'section-plan':'作为本小节负责人，依据全文约定和所在部分的计划，给段落智能体交代语义、术语和前后段如何接续。',
   'paragraph-translation':'只翻译 units 中指定的一段。结合小节计划、其他智能体给出的译文和前后原段，选择自然的英语语序和学科惯用搭配。让句首先接上读者已知的信息，句末逐步引出新的发现或条件；相邻句靠清楚的指代和真实的逻辑关系衔接。避免从中文句法逐词换义、悬空的 it/this、重复说结论和自动堆叠 Moreover、Furthermore 等连接词。',
   'part-review':'核对各小节的草稿和前后部分的译文。把确有必要的术语统一、语域与段落衔接建议交给小节复核智能体。方法中的设计口径与结果中的观测值各留在原章节。以原文证据为准。',
-  'section-review':'先调用 research_translation_humanizer 读取 Humanizer，再作为本小节语言编辑复核 drafts。参照前后段已经公开的英译、部分负责人的反馈和真实中文原文，检查句序、语义搭配、已知与新信息的承接、指代与过渡。需要时改写或拆并句子，保持段落逐一对应。去掉套话和中式搭配，科技文体平实克制。Humanizer 的例句和重组建议只作为语言参考，不增加原文没有的事实、结论、解释或引文。',
+  'section-review':'先调用 research_translation_humanizer 读取 Humanizer，再作为本小节语言编辑复核 drafts。参照前后段已经公开的英译、部分负责人的反馈和真实中文原文，检查句序、语义搭配、已知与新信息的承接、指代与过渡。需要时改写或拆并句子，保持段落逐一对应。去掉套话和中式搭配，科技文体平实克制。Humanizer 的例句和重组建议只作为语言参考，不增加原文没有的事实、结论、解释或引文。' + ENGLISH_GRAMMAR_CHECK,
 };
 
 function sample(units) {

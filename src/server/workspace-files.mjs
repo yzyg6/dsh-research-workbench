@@ -1,11 +1,12 @@
 import { mkdir, readdir, stat, readFile, writeFile, rename, copyFile, unlink, realpath, open, utimes } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { constants, createReadStream } from 'node:fs';
 import { join, resolve, relative, isAbsolute, dirname, extname, basename, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { StoreError } from './store.mjs';
+import { tablePreview } from '../shared/table-preview.mjs';
 
 const exec = promisify(execFile);
 export const ROLES = { paper: 'paper', picture: 'picture', data: 'Data', reference: 'reference', temp: 'temp' };
@@ -104,6 +105,16 @@ export class WorkspaceFiles {
     await this.atomic(projectId, destination, bytes);
     this.store.fileRollbacks?.push(async () => { if (await exists(destination) && await fileHash(destination) === nextHash) { if (previous) {await this.atomic(projectId, destination, previous);await utimes(destination,previousStat.atime,previousStat.mtime)} else await unlink(destination); } });
   }
+  async writeVersion(path, bytes) {
+    const handle = await open(path, 'wx');
+    this.store.fileRollbacks?.push(() => unlink(path));
+    try { await handle.writeFile(bytes); } finally { await handle.close(); }
+  }
+  async copyVersion(source, path, checksum) {
+    await copyFile(source, path, constants.COPYFILE_EXCL);
+    this.store.fileRollbacks?.push(() => unlink(path));
+    check(await fileHash(path) === checksum, 'EXTERNAL_CHANGE', '导入期间文件有变化，请重试。', 409);
+  }
   export(projectId) {
     const db = this.store.db;
     const conversationState=db.prepare("SELECT key,value FROM preferences WHERE key LIKE ? OR key LIKE ? OR (key LIKE 'sentenceSession:%' AND json_extract(CASE WHEN json_valid(value) THEN value ELSE '{}' END,'$.projectId')=?)").all(`sentenceThread:${projectId}:%`,`formatThread:${projectId}:%`,projectId);
@@ -175,7 +186,15 @@ export class WorkspaceFiles {
     const prior = existing ? JSON.parse(existing.metadata) : {};
     const editable = (['.md', '.markdown', '.txt'].includes(extension) && kind !== 'data' || kind === 'data' && ['.csv', '.tsv'].includes(extension) && prior.workspaceManaged === true) && details.size <= 1024 * 1024;
     const metadata = { ...(existing ? JSON.parse(existing.metadata) : {}), workspaceFile: canonical, workspaceReadOnly: !editable, mimeType: MIME[extension] || 'application/octet-stream', bytes: details.size, sourceMtimeMs: details.mtimeMs };
-    if (kind === 'data' && ['.csv', '.tsv'].includes(extension)) { const handle = await open(source, 'r'); try { const buffer = Buffer.alloc(Math.min(details.size, 128 * 1024)); const { bytesRead } = await handle.read(buffer); metadata.preview = buffer.subarray(0, bytesRead).toString('utf8').split(/\r?\n/).slice(0, 101).join('\n'); } finally { await handle.close(); } }
+    if (editable) delete metadata.preview;
+    else if (kind === 'data' && ['.csv', '.tsv'].includes(extension)) {
+      const handle = await open(source, 'r');
+      try {
+        const buffer = Buffer.alloc(Math.min(details.size, 128 * 1024)), { bytesRead } = await handle.read(buffer);
+        const sample = buffer.subarray(0, bytesRead).toString('utf8');
+        metadata.preview = sample.slice(0, tablePreview(sample, canonical, { complete: bytesRead === details.size }).end);
+      } finally { await handle.close(); }
+    }
     if (kind === 'figure') {
       metadata.formats = {};
       for (const format of ['png', 'svg', 'pdf']) { const sibling = source.slice(0, -extension.length) + '.' + format; if (await exists(sibling)) metadata.formats[format] = rel(layout.rootPath, sibling); }
@@ -190,10 +209,11 @@ export class WorkspaceFiles {
     if (existing?.sha256 === checksum) { const previous = JSON.parse(existing.metadata); if ((kind !== 'figure' || stable({ ...previous, sourceMtimeMs: 0 }) === stable({ ...metadata, sourceMtimeMs: 0 })) && existing.kind === kind && existing.encoding === (editable || kind === 'data' && ['.csv', '.tsv'].includes(extension) ? 'utf8' : 'binary')) { if (stable(previous) !== stable(metadata)) this.store.db.prepare('UPDATE objects SET metadata=? WHERE id=?').run(JSON.stringify(metadata), existing.id); return existing.id; } }
     const compactWord=kind==='manuscript'&&extension==='.docx'&&prior.wordEditable===true;
     if(compactWord)metadata.wordStorageMode='single-copy';
-    const paths = await this.allocate(projectId, { objectId, kind, title: basename(source), extension, revision, metadata,versioned:!compactWord });
+    const snapshot = !compactWord && (kind !== 'data' || prior.workspaceManaged === true);
+    const paths = await this.allocate(projectId, { objectId, kind, title: basename(source), extension, revision, metadata,versioned:snapshot });
     // Original datasets remain read-only and are never rewritten or copied as derived output.
-    const versionPath = kind === 'data'||compactWord ? canonical : paths.version;
-    if (kind !== 'data'&&!compactWord) { await copyFile(source, paths.versionPath); check(await fileHash(paths.versionPath) === checksum, 'EXTERNAL_CHANGE', '导入期间文件有变化，请重试。', 409); }
+    const versionPath = snapshot ? paths.version : canonical;
+    if (snapshot) await this.copyVersion(source, paths.versionPath, checksum);
     const stamp = new Date().toISOString(), encoding = editable || kind === 'data' && ['.csv', '.tsv'].includes(extension) ? 'utf8' : 'binary';
     if (existing) this.store.db.prepare('UPDATE objects SET kind=?,revision=?,path=?,sha256=?,encoding=?,metadata=?,updated_at=? WHERE id=?').run(kind, revision, versionPath, checksum, encoding, JSON.stringify(metadata), stamp, objectId);
     else this.store.db.prepare('INSERT INTO objects VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(objectId, projectId, kind, basename(source), revision, versionPath, checksum, encoding, JSON.stringify(metadata), stamp, stamp);
